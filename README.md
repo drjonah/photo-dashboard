@@ -1,7 +1,8 @@
 # Photo cleanup
 
 A dashboard for clearing duplicates, screenshots and unwanted photos off any number of drives.
-It runs only on your Mac. Nothing is uploaded, and it makes no outside requests.
+It runs only on your Mac, and your photos are never uploaded. It makes no outside requests unless you turn on
+streets on the map.
 
 ## Start it
 
@@ -15,14 +16,23 @@ Before pointing it at a real drive, copy a few photos to a folder and add that f
 ## How it works
 
 1. **Scan.** Reads every HEIC, JPG, PNG, MOV and MP4. It never changes a file. You can pause, and a rescan
-   reads only new or changed files. Unplugged drives stay in the list.
+   reads only new or changed files. Drives you have scanned are checked for new photos when the app opens and when
+   you plug them in. Unplugged drives stay in the list.
 2. **Review.** Three piles: Duplicates, Screenshots, Everything else. In "One at a time", use ← delete,
    → keep, ↓ skip, Z undo and Space to play or pause. In the grid, select photos and press D or K. Shift-click selects a range.
 3. **Move.** Marked files go to a `To Delete (Photo Cleanup)` folder on their own drive. You can restore them.
 4. **Empty.** Deletes those files for good, and only when you confirm it.
 
-The highest drive in the list keeps its copy of a duplicate, unless another copy has more parts, such as a
+Drag the drives to reorder them. The first drive keeps its copy of a duplicate, unless another copy has more parts, such as a
 Live Photo video. You can choose a different copy for any photo.
+
+## Finding photos
+
+- **Drives** show free space and how much is photos, duplicates, screenshots and everything else.
+- **Folders**, under Duplicates, lists folders that are mostly copies and compares them side by side.
+- **Filters** narrow a pile by camera, place, type, size, date or folder.
+- **Map** shows photos and videos that saved a location. "Show streets" loads map pictures from OpenStreetMap,
+  which can then see which areas you look at, but never your photos. It stays off until you turn it on.
 
 ## Safety rules
 

@@ -84,22 +84,19 @@ def review(db):
 
 
 def summary(db):
-    rows, per = review(db), defaultdict(lambda: {"count": 0, "bytes": 0, "waiting": 0})
+    rows = review(db)
     out = {k: {"count": 0, "bytes": 0} for k in ("copy", "last", "last_shot", "waiting")}
     need = set()
     for r in rows:
         size = r["item"]["item_size"]
         out[r["class"]]["count"] += 1
         out[r["class"]]["bytes"] += size
-        d = per[r["item"]["source"]]
-        d["count"] += 1
-        d["bytes"] += size
-        d["waiting"] += r["class"] == "waiting"
         need |= set(r["need"])
-    last = sorted((r for r in rows if r["class"] == "last"), key=lambda r: r["item"]["taken"] or "")
-    return out | {"drives": {str(k): v for k, v in per.items()}, "need": sorted(need),
-                  "last_items": [library.public(r["item"]) for r in last[:300]],
-                  "last_ids": [r["item"]["id"] for r in last]}
+    for k in ("copy", "last", "last_shot", "waiting"):
+        these = sorted((r["item"] for r in rows if r["class"] == k), key=lambda i: i["taken"] or "")
+        out[k]["items"] = [library.public(i) for i in these[:300]]
+        out[k]["ids"] = [i["id"] for i in these]
+    return out | {"need": sorted(need)}
 
 
 class Job(threading.Thread):

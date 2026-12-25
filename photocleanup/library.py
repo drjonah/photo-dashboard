@@ -138,7 +138,7 @@ def _pick_keepers(db, members):
 # ---- piles and filters ----------------------------------------------------
 
 def pile_sql(pile, f):
-    where, args = [OPEN], []
+    where, args = [f"{ITEM} AND decision='delete'" if pile == "marked" else OPEN], []
     if pile in PILES:
         where.append(PILES[pile])
     if f.get("sources") is not None:
@@ -160,9 +160,19 @@ def pile_sql(pile, f):
     if f.get("min_size"):
         where.append("item_size>=?")
         args.append(int(f["min_size"]))
-    if f.get("month"):
-        where.append("substr(taken,1,7)=?")
-        args.append(f["month"])
+    if f.get("camera") == "-":
+        where.append("camera IS NULL")
+    elif f.get("camera"):
+        where.append("camera=?")
+        args.append(f["camera"])
+    if f.get("place") in ("yes", "no"):
+        where.append(f"lat IS {'NOT ' if f['place'] == 'yes' else ''}NULL")
+    if f.get("box"):
+        west, south, east, north = (float(x) for x in f["box"])
+        where.append("lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?")
+        args += [south, north, west, east]
+    if f.get("safe"):
+        where.append("safe_extra=1")
     return " AND ".join(where), args
 
 
@@ -179,7 +189,7 @@ def counts(db, f):
 
 def public(r):
     keys = ("id", "source", "dir", "name", "kind", "taken", "width", "height", "duration", "live",
-            "edited", "shot", "copies", "is_extra", "safe_extra", "keeper", "decision", "protected")
+            "edited", "shot", "camera", "lat", "lon", "copies", "is_extra", "safe_extra", "keeper", "decision", "protected")
     return {k: r[k] for k in keys} | {"size": r["item_size"]}
 
 
@@ -192,6 +202,37 @@ def items(db, pile, f, sort="big", offset=0, limit=120):
     for o in out:
         if o["keeper"] in where:
             o["keeper_source"], o["keeper_dir"] = where[o["keeper"]]
+    return {"items": out, "total": db.one(f"SELECT COUNT(*) n FROM files WHERE {w}", a)["n"]}
+
+
+def cameras(db, pile):
+    w, a = pile_sql(pile, {})
+    return [dict(r) for r in db.all(
+        f"SELECT camera, COUNT(*) n FROM files WHERE {w} GROUP BY camera ORDER BY n DESC LIMIT 40", a)]
+
+
+def points(db, pile, f, cell):
+    """Photos on the map, grouped into squares `cell` degrees wide."""
+    w, a = pile_sql(pile, f)
+    cell = max(float(cell), 1e-5)
+    rows = db.all(f"SELECT AVG(lat) lat, AVG(lon) lon, COUNT(*) n, MAX(id) id FROM files WHERE {w} AND lat IS NOT NULL "
+                  "GROUP BY CAST((lat+90)/? AS INT), CAST((lon+180)/? AS INT) ORDER BY n DESC LIMIT 400",
+                  [*a, cell * 0.7, cell])
+    return [dict(r) for r in rows]
+
+
+def extent(db, pile, f):
+    w, a = pile_sql(pile, f)
+    r = db.one(f"SELECT COUNT(*) total, COUNT(lat) n, MIN(lon) west, MIN(lat) south, MAX(lon) east, MAX(lat) north "
+               f"FROM files WHERE {w}", a)
+    return dict(r)
+
+
+def storage(db):
+    """Bytes on each drive by what the photos are."""
+    out = defaultdict(lambda: {"dup": 0, "shot": 0, "rest": 0})
+    for r in db.all(f"SELECT source, is_extra, shot, SUM(item_size) b FROM files WHERE {ITEM} GROUP BY 1,2,3"):
+        out[r["source"]]["dup" if r["is_extra"] else "shot" if r["shot"] else "rest"] += r["b"]
     return out
 
 

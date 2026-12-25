@@ -106,6 +106,7 @@ class Scan(threading.Thread):
         """Fingerprint new and changed files only. Returns the folders that changed."""
         known = {r["rel"]: (r["size"], r["mtime"]) for r in self.db.all(
             "SELECT rel, size, mtime FROM files WHERE source=? AND state='ok'", (self.sid,))}
+        self.reread(root)
         new = [f for f in found if known.get(f[0]) != f[1:]]
         self.phase, self.n, self.total = "Reading photos", 0, len(new)
         dirs, batch = set(), []
@@ -116,10 +117,11 @@ class Scan(threading.Thread):
                     # A changed file starts over: old hash, old decision and old group are dropped.
                     self.db.con.execute(
                         "INSERT INTO files(source,rel,dir,name,ext,size,mtime,quick,kind,shot,taken,width,"
-                        "height,duration) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,rel) DO UPDATE SET "
+                        "height,duration,camera,lat,lon,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,rel) DO UPDATE SET "
                         "size=excluded.size, mtime=excluded.mtime, quick=excluded.quick, kind=excluded.kind, "
                         "shot=excluded.shot, taken=excluded.taken, width=excluded.width, height=excluded.height, "
-                        "duration=excluded.duration, full=NULL, decision=NULL, parent=NULL, members='', "
+                        "duration=excluded.duration, camera=excluded.camera, lat=excluded.lat, lon=excluded.lon, "
+                        "meta=excluded.meta, full=NULL, decision=NULL, parent=NULL, members='', "
                         "copies=1, is_extra=0, safe_extra=0, keeper=NULL, state='ok'", row)
             batch.clear()
 
@@ -142,7 +144,7 @@ class Scan(threading.Thread):
                 continue
             kind = "photo" if ext in media.PHOTO else "video" if ext in media.VIDEO else "sidecar"
             batch.append((self.sid, rel, folder, name, ext, size, mtime, quick, kind, i["shot"], i["taken"],
-                          i["width"], i["height"], i["duration"]))
+                          i["width"], i["height"], i["duration"], i["camera"], i["lat"], i["lon"], media.META))
             dirs.add(folder)
             self.n += 1
             if len(batch) >= 40:
@@ -153,6 +155,24 @@ class Scan(threading.Thread):
             "SELECT DISTINCT dir FROM files WHERE source=? AND state='ok' AND parent IS NULL AND members=''",
             (self.sid,))}
         return dirs
+
+    def reread(self, root):
+        """Fill in details an older version didn't read. Choices already made are kept."""
+        old = self.db.all("SELECT id, rel, ext, size, mtime FROM files WHERE source=? AND state='ok' AND meta<?",
+                          (self.sid, media.META))
+        self.phase, self.n, self.total = "Reading photo details", 0, len(old)
+        for r in old:
+            self.check()
+            path = os.path.join(root, r["rel"])
+            try:
+                st = os.stat(path)
+                if (st.st_size, st.st_mtime_ns) == (r["size"], r["mtime"]):
+                    i = media.info(path, r["ext"], r["mtime"])
+                    self.db.run("UPDATE files SET camera=?, lat=?, lon=?, meta=? WHERE id=?",
+                                (i["camera"], i["lat"], i["lon"], media.META, r["id"]))
+            except Exception:
+                self.errors += 1
+            self.n += 1
 
     def prune(self, src, root, seen, unread, dirs):
         """Forget files that are gone, but only when the drive was really readable."""

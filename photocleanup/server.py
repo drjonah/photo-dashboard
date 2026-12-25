@@ -1,4 +1,5 @@
-"""Local web server. Listens on this Mac only and makes no outside requests."""
+"""Local web server. Listens on this Mac only and makes no outside requests. The page itself asks
+OpenStreetMap for map pictures, only after streets are turned on in the map view."""
 import json
 import mimetypes
 import os
@@ -6,6 +7,7 @@ import re
 import secrets
 import subprocess
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,14 +47,19 @@ class App:
     def drive_list(self):
         n = {r["source"]: r["n"] for r in self.db.all(
             f"SELECT source, COUNT(*) n FROM files WHERE {library.ITEM} GROUP BY source")}
-        out = []
+        out, kinds = [], library.storage(self.db)
         for s in self.sources():
             root = drives.root(s)
+            mine = kinds[s["id"]]
+            total, used = drives.usage(root) if root else (s["total_bytes"], s["used_bytes"])
+            if self.sample:  # pretend sizes, so the made-up drives look like drives
+                total = 48_000_000 if s["name"] != "Old Seagate" else 24_000_000
+                used = sum(mine.values()) + total // 6
             out.append({"id": s["id"], "name": s["name"], "items": n.get(s["id"], 0), "connected": bool(root),
                         "path": root, "writable": bool(root) and drives.writable(root),
-                        "whole": not s["rel"], "last_scan": s["last_scan"], "scan_state": s["scan_state"],
+                        "whole": self.sample or not s["rel"], "kinds": mine, "last_scan": s["last_scan"], "scan_state": s["scan_state"],
                         "scan": self.scanner.status(s["id"]), "error": self.scanner.last_error.get(s["id"]),
-                        "unreadable": s["last_errors"], "total": s["total_bytes"], "used": s["used_bytes"]})
+                        "unreadable": s["last_errors"], "total": total, "used": used})
         return out
 
     def state(self, f):
@@ -61,7 +68,7 @@ class App:
         return {"drives": self.drive_list(), "piles": library.counts(self.db, f), "rev": self.db.rev,
                 "trash": {"count": t["n"], "bytes": t["b"]}, "sample": self.sample,
                 "can_undo": self.db.one("SELECT 1 FROM history LIMIT 1") is not None,
-                "folders": [] if busy else self.matches.get()[:30],
+                "folders": self.matches.found[:50] if busy else self.matches.get()[:50],
                 "job": self.mover.job.status() if self.mover.job else None}
 
     def volumes(self):
@@ -107,7 +114,7 @@ class App:
         if self.mover.busy():
             raise ValueError("Wait for the current job to finish.")
         if self.scanner.jobs:
-            raise ValueError("Pause or finish scanning first.")
+            raise ValueError("Still reading a drive. Wait for it to finish, or pause it.")
 
     def add_drive(self, path, name=None):
         volume, rel = drives.locate(path)
@@ -161,6 +168,22 @@ class App:
             self.mover.recover()
         self.scanner.start(s["id"])
 
+    def watch(self):
+        """Look for new photos by itself: once when the app opens, and whenever a drive is plugged in."""
+        here = set()
+        while True:
+            try:
+                for s in self.sources():
+                    if not drives.root(s):
+                        here.discard(s["id"])
+                    elif s["id"] not in here and not self.mover.busy():
+                        here.add(s["id"])
+                        if s["scan_state"] == "done":
+                            self.scan(s["id"])
+            except Exception:
+                traceback.print_exc()
+            time.sleep(4)
+
     def pick_folder(self):
         r = subprocess.run(["osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a folder of photos")'],
                            capture_output=True, text=True)
@@ -179,14 +202,14 @@ class App:
             return self.state(f)
         if path == "items":
             return library.items(self.db, q["pile"], f, q.get("sort"), num("offset", 0), num("limit", 120))
-        if path == "months":
-            w, a = library.pile_sql(q["pile"], f)
-            return [dict(r) for r in self.db.all(
-                f"SELECT substr(taken,1,7) month, COUNT(*) n FROM files WHERE {w} GROUP BY 1", a)]
+        if path == "cameras":
+            return library.cameras(self.db, q["pile"])
+        if path == "points":
+            return library.points(self.db, q["pile"], f, q["cell"])
+        if path == "extent":
+            return library.extent(self.db, q["pile"], f)
         if path == "groups":
             return library.groups(self.db, f, q.get("sort"), num("offset", 0), num("limit", 20))
-        if path == "group":
-            return library.group(self.db, q["key"])
         if path == "folder":
             return library.folder_detail(self.db, num("source", 0), q.get("dir", ""), num("limit", 60))
         if path == "volumes":
@@ -236,7 +259,7 @@ class App:
         if path == "pause":
             return self.scanner.pause(int(b["id"]))
         if path in ("move", "restore", "empty") and self.scanner.jobs:
-            raise ValueError("Pause or finish scanning first.")
+            raise ValueError("Still reading a drive. Wait for it to finish, or pause it.")
         if path == "move":
             return self.mover.move(int(b["expected"]), bool(b.get("allow_last")), bool(b.get("allow_shots")))
         if path == "restore":
@@ -304,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = body.replace(b"__TOKEN__", self.app.token.encode())
             self.send(200, body, (mimetypes.guess_type(name)[0] or "text/plain") + "; charset=utf-8", [
                 ("Cache-Control", "no-store"),
-                ("Content-Security-Policy", "default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; "
+                ("Content-Security-Policy", "default-src 'self'; img-src 'self' https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; "
                                             "frame-ancestors 'none'")])
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -395,6 +418,7 @@ def main(home, port, sample, open_browser):
         for s in app.sources():
             if s["scan_state"] == "new":
                 app.scan(s["id"])
+    threading.Thread(target=app.watch, daemon=True).start()
     url = f"http://localhost:{port}"
     print(f"Photo cleanup is running at {url}\nClose this window or press Control-C to stop it.", flush=True)
     if open_browser:

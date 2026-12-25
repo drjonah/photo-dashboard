@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS files(
   name TEXT NOT NULL, ext TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
   quick TEXT, full TEXT, kind TEXT NOT NULL, shot INTEGER NOT NULL DEFAULT 0,
   taken TEXT, width INTEGER, height INTEGER, duration REAL,
+  camera TEXT, lat REAL, lon REAL, meta INTEGER NOT NULL DEFAULT 0,
   parent INTEGER, live INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0,
   item_size INTEGER NOT NULL DEFAULT 0, members TEXT NOT NULL DEFAULT '',
   state TEXT NOT NULL DEFAULT 'ok', protected INTEGER NOT NULL DEFAULT 0, decision TEXT,
@@ -57,6 +58,11 @@ class DB:
         self.con.execute("PRAGMA journal_mode=WAL")
         self.con.execute("PRAGMA synchronous=FULL")
         self.con.executescript(SCHEMA)
+        have = {r["name"] for r in self.con.execute("PRAGMA table_info(files)")}
+        for col, kind in (("camera", "TEXT"), ("lat", "REAL"), ("lon", "REAL"),
+                          ("meta", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in have:
+                self.con.execute(f"ALTER TABLE files ADD COLUMN {col} {kind}")
         self.rev = 0  # bumped whenever the index or a decision changes
 
     def __enter__(self):

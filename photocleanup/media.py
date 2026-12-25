@@ -15,6 +15,7 @@ VIDEO = {".mov", ".mp4", ".m4v"}
 SIDECAR = {".aae"}
 KNOWN = PHOTO | VIDEO | SIDECAR
 CHUNK = 64 * 1024
+META = 1  # raise when more details are read, so rescans fill them in for known files
 
 # Native iPhone and iPad screen sizes, short side first.
 SCREENS = {
@@ -50,11 +51,15 @@ def full_hash(path, tick=None):
 # ---- metadata -------------------------------------------------------------
 
 def _tiff(b):
-    """Pull make, date and user comment out of an EXIF block."""
+    """Pull camera, dates, user comment and GPS position out of an EXIF block."""
     out = {}
     try:
         e = "<" if b[:2] == b"II" else ">"
         sizes = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
+
+        def ratios(at, n):
+            v = struct.unpack_from(e + "II" * n, b, at)
+            return [v[k] / v[k + 1] if v[k + 1] else 0 for k in range(0, 2 * n, 2)]
 
         def ifd(off, depth=0):
             for i in range(struct.unpack_from(e + "H", b, off)[0]):
@@ -62,14 +67,29 @@ def _tiff(b):
                 tag, typ, n = struct.unpack_from(e + "HHI", b, p)
                 ln = sizes.get(typ, 1) * n
                 at = p + 8 if ln <= 4 else struct.unpack_from(e + "I", b, p + 8)[0]
-                if tag == 0x8769 and depth == 0:
+                if depth == 2:
+                    if tag in (1, 3):
+                        out["ns" if tag == 1 else "ew"] = b[at:at + 1].decode("latin1").upper()
+                    elif tag in (2, 4) and typ == 5 and n == 3:
+                        d, m, s = ratios(at, 3)
+                        out["lat" if tag == 2 else "lon"] = d + m / 60 + s / 3600
+                elif tag == 0x8825 and depth == 0:
+                    ifd(struct.unpack_from(e + "I", b, p + 8)[0], 2)
+                elif tag == 0x8769 and depth == 0:
                     ifd(struct.unpack_from(e + "I", b, p + 8)[0], 1)
-                elif tag in (0x010F, 0x0132, 0x9003, 0x9286):
+                elif tag in (0x010F, 0x0110, 0x0132, 0x9003, 0x9286):
                     out[tag] = b[at:at + min(ln, 200)].replace(b"\0", b"").decode("latin1").strip()
         ifd(struct.unpack_from(e + "I", b, 4)[0])
     except (struct.error, IndexError):
         pass
     return out
+
+
+def _place(lat, lon):
+    """A usable position, or nothing. Cameras without a fix often write 0, 0."""
+    if lat is None or lon is None or not (abs(lat) <= 90 and abs(lon) <= 180) or (lat == 0 and lon == 0):
+        return {"lat": None, "lon": None}
+    return {"lat": round(lat, 6), "lon": round(lon, 6)}
 
 
 def _exif_date(s):
@@ -119,12 +139,22 @@ def photo_info(path, ext):
                 or (screen and not ex.get(0x010F)
                     and (ext == ".png" or not _exif_date(ex.get(0x9003)))
                     and ext in (".png", ".heic")))
+    lat, lon = ex.get("lat"), ex.get("lon")
+    if lat is not None and ex.get("ns") == "S":
+        lat = -lat
+    if lon is not None and ex.get("ew") == "W":
+        lon = -lon
     return {"width": w, "height": h, "shot": shot, "duration": None,
+            "camera": ex.get(0x0110) or ex.get(0x010F) or None, **_place(lat, lon),
             "taken": _exif_date(ex.get(0x9003)) or _exif_date(ex.get(0x0132))}
 
 
+BLANK = {"width": None, "height": None, "duration": None, "taken": None, "shot": False,
+         "camera": None, "lat": None, "lon": None}
+
+
 def video_info(path):
-    out = {"width": None, "height": None, "duration": None, "taken": None, "shot": False}
+    out = dict(BLANK)
     try:
         r = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
@@ -143,6 +173,10 @@ def video_info(path):
         out["duration"] = float(fmt["duration"])
     except (KeyError, ValueError):
         pass
+    out["camera"] = tags.get("com.apple.quicktime.model") or tags.get("model") or None
+    where = tags.get("com.apple.quicktime.location.iso6709") or tags.get("location") or ""
+    if m := re.match(r"([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)", where):
+        out.update(_place(float(m[1]), float(m[2])))
     when = tags.get("com.apple.quicktime.creationdate") or tags.get("creation_time")
     if when and not when.startswith(("1904", "1970")):
         out["taken"] = when[:19]
@@ -153,7 +187,7 @@ def video_info(path):
 
 def info(path, ext, mtime_ns):
     if ext in SIDECAR:
-        d = {"width": None, "height": None, "duration": None, "taken": None, "shot": False}
+        d = dict(BLANK)
     elif ext in VIDEO:
         d = video_info(path)
     else:

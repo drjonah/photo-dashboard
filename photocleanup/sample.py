@@ -1,6 +1,7 @@
 """Made-up photos on two pretend drives, for trying the app without any risk."""
 import os
 import shutil
+import struct
 import subprocess
 from datetime import datetime, timedelta
 
@@ -18,6 +19,47 @@ COLORS = ["e76f51", "f4a261", "2a9d8f", "264653", "e9c46a", "3a86ff", "8338ec", 
 
 def _ff(*args):
     subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True)
+
+
+PLACES = [(45.5231, -122.6765), (37.8021, -122.4488), (35.6595, 139.7005), (48.8606, 2.3376), (45.3736, -121.6960)]
+PHONES = ["iPhone 11", "iPhone 13 Pro", None]
+
+
+def _exif(model, when, lat, lon):
+    """A small EXIF block with camera, date and position, as a phone would write."""
+    text = lambda s: s.encode() + b"\0"
+    def dms(v):
+        v = abs(v)
+        d, m = int(v), int(v * 60 % 60)
+        return struct.pack(">6I", d, 1, m, 1, round((v * 3600 % 60) * 1000), 1000)
+    def ifd(at, tags):
+        """Tags are (id, type, count, bytes). Returns the directory followed by its long values."""
+        head, tail, free = struct.pack(">H", len(tags)), b"", at + 2 + 12 * len(tags) + 4
+        for tag, typ, n, val in tags:
+            if len(val) <= 4:
+                head += struct.pack(">HHI", tag, typ, n) + val.ljust(4, b"\0")
+            else:
+                head += struct.pack(">HHII", tag, typ, n, free + len(tail))
+                tail += val + b"\0" * (len(val) % 2)
+        return head + b"\0\0\0\0" + tail
+    stamp = text(when.strftime("%Y:%m:%d %H:%M:%S"))
+    first = lambda sub, gps: ifd(8, [(0x010F, 2, 6, text("Apple")), (0x0110, 2, len(model) + 1, text(model)),
+                                     (0x8769, 4, 1, struct.pack(">I", sub)), (0x8825, 4, 1, struct.pack(">I", gps))])
+    sub_at = 8 + len(first(0, 0))
+    sub = ifd(sub_at, [(0x9003, 2, 20, stamp)])
+    gps_at = sub_at + len(sub)
+    gps = ifd(gps_at, [(1, 2, 2, b"N\0" if lat >= 0 else b"S\0"), (2, 5, 3, dms(lat)),
+                       (3, 2, 2, b"E\0" if lon >= 0 else b"W\0"), (4, 5, 3, dms(lon))])
+    body = b"Exif\0\0MM\0*\0\0\0\x08" + first(sub_at, gps_at) + sub + gps
+    return b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body
+
+
+def _tag(jpg, i, when):
+    """Give a made-up photo a camera and a place. Every third one has neither, like a saved picture."""
+    if PHONES[i % 3]:
+        lat, lon = PLACES[i // 6 % 5]
+        b = jpg.read_bytes()
+        jpg.write_bytes(b[:2] + _exif(PHONES[i % 3], when, lat + i % 7 * 0.004, lon + i % 5 * 0.006) + b[2:])
 
 
 def _stamp(path, when):
@@ -41,6 +83,7 @@ def build(root, home):
         heic = i % 3 == 0
         jpg = photos / f"IMG_{3300 + i}.JPG"
         _ff("-f", "lavfi", "-i", src, "-frames:v", 1, "-q:v", 2 + i % 6, jpg)
+        _tag(jpg, i, day + timedelta(days=i, hours=i % 7))
         out = jpg
         if heic:
             out = jpg.with_suffix(".HEIC")
@@ -66,7 +109,8 @@ def build(root, home):
     clips.mkdir()
     for i, (secs, name) in enumerate([(14, "IMG_5001.MOV"), (9, "IMG_5002.MP4"), (12, "RPReplay_Final1690000000.MP4")]):
         _ff("-f", "lavfi", "-i", f"testsrc2=s=1280x720:d={secs}:r=30,hue=h={i * 100}", "-c:v", "libx264",
-            "-pix_fmt", "yuv420p", "-b:v", "6M", clips / name)
+            "-pix_fmt", "yuv420p", "-b:v", "6M",
+            *([] if "RPR" in name else ["-metadata", f"location={PLACES[i][0]:+.4f}{PLACES[i][1]:+.4f}/"]), clips / name)
         _stamp(clips / name, datetime(2023, 3, 10 + i))
     backup = old / "iPhone Backup 2022/DCIM"  # mostly copies, plus photos found only here
     backup.mkdir(parents=True)

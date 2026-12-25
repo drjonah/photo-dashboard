@@ -153,6 +153,30 @@ class Scanning(Base):
         self.assertFalse(self.db.all("SELECT * FROM files"))
 
 
+class Details(Base):
+    def test_camera_and_place_are_read_and_filled_in_later(self):
+        from datetime import datetime
+        from photocleanup.sample import _exif
+        jpg = b"\xff\xd8" + _exif("iPhone 13", datetime(2022, 5, 6, 7), -33.8568, 151.2153) + b"\xff\xd9"
+        self.put(self.a / "x.jpg", jpg)
+        self.put(self.a / "y.jpg", b"no details")
+        a, = self.add(self.a)
+        r = self.row("x.jpg")
+        self.assertEqual((r["camera"], r["taken"]), ("iPhone 13", "2022-05-06T07:00:00"))
+        self.assertAlmostEqual(r["lat"], -33.8568, 4)
+        self.assertAlmostEqual(r["lon"], 151.2153, 4)
+        library.decide(self.db, [r["id"]], "delete")
+        self.db.run("UPDATE files SET camera=NULL, lat=NULL, lon=NULL, meta=0")  # as an older version left it
+        self.scan(a)
+        r = self.row("x.jpg")
+        self.assertEqual((r["camera"], r["decision"]), ("iPhone 13", "delete"))
+        library.undo(self.db)
+        inside = {"box": [151, -34, 152, -33]}
+        self.assertEqual(library.items(self.db, "rest", inside)["total"], 1)
+        self.assertEqual(library.items(self.db, "rest", {"camera": "-"})["total"], 1)
+        self.assertEqual(library.points(self.db, "rest", {}, 1)[0]["n"], 1)
+
+
 class Moving(Base):
     def pair(self):
         self.put(self.a / "keep/x.jpg", b"same" * 50)
