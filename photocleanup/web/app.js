@@ -241,7 +241,7 @@ function main() {
     const it = v.current(); if (!it) return nothing();
     const facts = [day(it.taken), size(it.size), it.width ? `${it.width} × ${it.height}` : '', it.camera || ''].filter(Boolean).join(' · ');
     const copy = ui.pile === 'dup' ? `Also on ${path({ source: it.keeper_source, dir: it.keeper_dir })}${it.safe_extra ? '' : ', but this copy has a part that one lacks'}` : it.copies > 1 ? `Delete marks all ${it.copies} copies` : 'Only copy';
-    return `<div class="stage ${ui.showFilters ? 'short' : ''}">${stage(it)}</div><div class="row between"><div class="wrap grow"><b>${esc(label(it))}</b> <span class="mute">${esc(facts)}</span><div class="small mute">${esc(path(it))} · ${esc(copy)}</div></div>${it.lat !== null && ui.pile !== 'dup' ? '<button class="btn" type="button" data-do="where">Show on map</button>' : ''}</div>
+    return `<div class="stage ${ui.showFilters ? 'short' : ''}" data-do="aside">${stage(it)}</div><div class="row between"><div class="wrap grow"><b>${esc(label(it))}</b> <span class="mute">${esc(facts)}</span><div class="small mute">${esc(path(it))} · ${esc(copy)}</div></div>${it.lat !== null && ui.pile !== 'dup' ? '<button class="btn" type="button" data-do="where">Show on map</button>' : ''}</div>
     <div class="acts"><button class="btn red" type="button" data-do="del">Delete <kbd>←</kbd></button><button class="btn" type="button" data-do="undo">Undo <kbd>Z</kbd></button><button class="btn" type="button" data-do="skip">Skip <kbd>↓</kbd></button><button class="btn blue" type="button" data-do="keep">Keep <kbd>→</kbd></button></div>`;
   };
   const sets = () => !v.groups.length ? nothing() : `<div class="row between"><span class="mute">Click a copy to keep that one instead.</span><button class="btn" type="button" data-do="allextras">Mark all extras</button></div><div>${v.groups.map((g) => {
@@ -268,7 +268,7 @@ function main() {
   v.html = () => {
     if (!state.drives.length) return `<div class="empty" style="min-height:60vh;justify-content:center"><h1>Add a drive to start</h1><p>Reading a drive never changes anything on it.</p><button class="btn blue" type="button" data-do="add">Add a drive</button><div style="width:min(520px,100%);text-align:left">${addPanel()}</div></div>`;
     const used = Object.values(ui.filter).filter(Boolean).length;
-    return `${ui.mode === 'one' ? '' : driveStrip()}<div class="row between" style="gap:12px 24px"><nav class="piles">${PILES.map(([id, t]) => `<button type="button" class="pile ${ui.pile === id ? 'on' : ''}" aria-pressed="${ui.pile === id}" data-do="pile" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></button>`).join('')}</nav>
+    return `${ui.mode === 'one' ? '' : driveStrip()}<div class="row between" style="gap:12px 24px"><nav class="piles">${ui.mode === 'one' ? '<button class="btn" type="button" data-do="back">Back <kbd>Esc</kbd></button>' : ''}${PILES.map(([id, t]) => `<button type="button" class="pile ${ui.pile === id ? 'on' : ''}" aria-pressed="${ui.pile === id}" data-do="pile" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></button>`).join('')}</nav>
     <div class="row">${ui.mode === 'folders' ? '' : `<select data-change="sort" aria-label="Sort">${opts([['big', 'Biggest first'], ['new', 'Newest first'], ['old', 'Oldest first']], ui.sort)}</select><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button>`}<span class="seg">${MODES[ui.pile].map(([m, t]) => `<button class="btn ${ui.mode === m ? 'on' : ''}" type="button" data-do="mode" data-mode="${m}">${t}</button>`).join('')}</span></div></div>
     ${ui.mode === 'folders' ? '' : filters()}${{ one, folders, map }[ui.mode]?.() ?? (ui.pile === 'dup' ? sets() : grid())}`;
   };
@@ -277,7 +277,18 @@ function main() {
     const r = await call('decide', { ...body, decision, all_copies: decision === 'delete' && ui.pile !== 'dup' });
     v.sel.clear(); v.all = false; if (ui.mode !== 'one') told(decision, r.changed); await refresh();
   };
-  const clean = async () => { v.sel.clear(); v.all = false; v.items = []; v.groups = []; v.skipped.clear(); v.start = null; save(); await refresh(); };
+  const clean = async () => { v.sel.clear(); v.all = false; v.items = []; v.groups = []; v.skipped.clear(); v.start = null; v.from = null; save(); await refresh(); };
+  // Going to one picture remembers the page behind it, so Back, Escape and the browser's back button return to the same spot.
+  const enter = () => {
+    ui.back = ui.mode; v.from = { items: v.items, total: v.total, sel: new Set(v.sel), all: v.all, y: scrollY };
+    ui.mode = 'one'; history.pushState({ one: true }, ''); scrollTo(0, 0);
+  };
+  v.leave = async () => {
+    const f = v.from; v.from = v.start = null; v.skipped.clear();
+    ui.mode = MODES[ui.pile].some(([m]) => m === ui.back) ? ui.back : 'grid'; v.items = [];
+    if (f) { Object.assign(v, { items: f.items, total: f.total, sel: f.sel, all: f.all }); paint(); scrollTo(0, f.y); } else if (v.map) paint();
+    save(); await refresh(); if (f) scrollTo(0, f.y);
+  };
   let busy = false;
   const press = (d) => async () => {
     if (busy) return; busy = true;
@@ -298,7 +309,16 @@ function main() {
       if (e.shiftKey && v.last !== null && ids.includes(v.last)) { const [a, b] = [ids.indexOf(v.last), ids.indexOf(id)].sort((x, y) => x - y); ids.slice(a, b + 1).forEach((i) => v.sel.add(i)); } else v.sel.has(id) ? v.sel.delete(id) : v.sel.add(id);
       v.last = id; paint();
     },
-    open(el) { const s = v.items.find((i) => i.id === idOf(el)); ui.mode = 'one'; v.skipped.clear(); v.start = s; save(); return refresh(); },
+    open(el) { const s = v.items.find((i) => i.id === idOf(el)); enter(); v.skipped.clear(); v.start = s; return refresh(); },
+    back() { return history.state?.one ? history.back() : v.leave(); },
+    aside(el, e) { // a click on the dark space beside a photo closes it
+      const i = e.target; if (i.tagName === 'VIDEO') return;
+      if (i.tagName === 'IMG' && i.naturalWidth) {
+        const b = i.getBoundingClientRect(), k = Math.min(b.width / i.naturalWidth, b.height / i.naturalHeight);
+        if (Math.abs(e.clientX - b.left - b.width / 2) <= i.naturalWidth * k / 2 && Math.abs(e.clientY - b.top - b.height / 2) <= i.naturalHeight * k / 2) return;
+      }
+      return v.acts.back();
+    },
     where() { v.near = v.current(); v.map = null; ui.mode = 'map'; return clean(); },
     none() { v.sel.clear(); v.all = false; paint(); }, all() { v.all = true; paint(); },
     month(el) { v.items.filter((i) => (i.taken || '').startsWith(el.dataset.m)).forEach((i) => v.sel.add(i.id)); paint(); },
@@ -309,7 +329,12 @@ function main() {
     markfolder: async (el) => marked(await call('mark-folder', { source: +el.dataset.source, dir: el.dataset.dir })),
     more: async () => { await v.load(true); paint(); },
     pile(el) { ui.pile = el.dataset.pile; if (!MODES[ui.pile].some(([m]) => m === ui.mode)) ui.mode = 'grid'; v.map = null; return clean(); },
-    mode(el) { ui.mode = el.dataset.mode; v.map = null; return clean(); },
+    mode(el) {
+      const to = el.dataset.mode; if (to === ui.mode) return;
+      if (to === 'one') { enter(); v.sel.clear(); v.all = false; save(); return refresh(); }
+      if (ui.mode === 'one' && to === ui.back) return v.acts.back();
+      ui.mode = to; v.map = null; return clean();
+    },
     sort(el) { ui.sort = el.value; return clean(); },
     only(el) { const id = idOf(el); ui.only = ui.only.includes(id) ? ui.only.filter((x) => x !== id) : [...ui.only, id]; return clean(); },
     filters() { ui.showFilters = !ui.showFilters; return refresh(); },
@@ -320,6 +345,7 @@ function main() {
   v.key = async (e) => {
     const k = e.key, a = v.acts;
     if (ui.mode === 'one') {
+      if (k === 'Escape' && !document.fullscreenElement) return a.back();
       const f = { ArrowLeft: a.del, ArrowRight: a.keep, ArrowDown: a.skip }[k]; if (f) { e.preventDefault(); return f(); }
       const vid = $('.stage video'); if (k === ' ' && vid && e.target.tagName !== 'BUTTON') { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }
     } else if (v.all || v.sel.size) { if (k === 'd' || k === 'Delete' || k === 'Backspace') return a.del(); if (k === 'k') return a.keep(); if (k === 'Escape') return a.none(); }
@@ -409,12 +435,15 @@ async function refresh() {
   await v.load?.();
   if (mine === loading && v === view) paint();
 }
+let shown = null;
 async function route() {
+  shown = location.hash;
   const [name, a, ...rest] = location.hash.replace(/^#\/?/, '').split('/'), b = decodeURIComponent(rest.join('/'));
   closeMenus(); view = { match: () => match(+a, b), folders: () => folders(+a, b), review, log }[name]?.() || main();
   scrollTo(0, 0); await guard(refresh)();
 }
 addEventListener('hashchange', route);
+addEventListener('popstate', guard(async () => { if (location.hash === shown && ui.mode === 'one' && view?.leave) await view.leave(); }));
 // Follow reading, moving and drives being plugged in, without disturbing someone mid-click.
 let lastSeen = '';
 setInterval(async () => {

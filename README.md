@@ -19,7 +19,7 @@ Before pointing it at a real drive, copy a few photos to a folder and add that f
    reads only new or changed files. Drives you have scanned are checked for new photos when the app opens and when
    you plug them in. Unplugged drives stay in the list.
 2. **Review.** Three piles: Duplicates, Screenshots, Everything else. In "One at a time", use ← delete,
-   → keep, ↓ skip, Z undo and Space to play or pause. In the grid, select photos and press D or K. Shift-click selects a range.
+   → keep, ↓ skip, Z undo, Space to play or pause and Esc to go back. In the grid, select photos and press D or K. Shift-click selects a range.
 3. **Move.** Marked files go to a `To Delete (Photo Cleanup)` folder on their own drive. You can restore them.
 4. **Empty.** Deletes those files for good, and only when you confirm it.
 
