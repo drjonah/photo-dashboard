@@ -422,7 +422,7 @@ function log() {
 
 // ---- library, search, viewer ----
 let looking = null, zoom = 1, panX = 0, panY = 0, dragPan = null;
-const libTile = (it) => `<div class="tile ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>`;
+const libTile = (it) => `<div class="tile ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>`;
 
 function libraryView() {
   const v = { timeline: { years: [], total: 0 }, days: {}, cameras: [], io: null };
@@ -435,6 +435,7 @@ function libraryView() {
     <label>Camera<select data-change="set" name="camera">${opts([['', 'Any'], ...v.cameras.map((c) => c.camera ? [c.camera, `${c.camera} (${n(c.n)})`] : ['-', `No camera details (${n(c.n)})`])], f.camera)}</select></label>
     <label>Place<select data-change="set" name="place">${opts([['', 'Any'], ['yes', 'Has a location'], ['no', 'No location']], f.place)}</select></label>
     <label>Type<select data-change="set" name="kind">${opts([['', 'Any'], ['photo', 'Photos'], ['video', 'Videos']], f.kind)}</select></label>
+    <label>Similar<select data-change="set" name="similar">${opts([['', 'Any'], ['yes', 'Looks like another'], ['no', 'No lookalikes']], f.similar)}</select></label>
     <label>Size<select data-change="set" name="min_size">${opts([['', 'Any'], ['5000000', 'Over 5 MB'], ['50000000', 'Over 50 MB'], ['500000000', 'Over 500 MB']], f.min_size)}</select></label>
     <label>From<input type="date" data-change="set" name="from" value="${esc(f.from || '')}"></label><label>To<input type="date" data-change="set" name="to" value="${esc(f.to || '')}"></label>
     <label>Folder contains<input type="text" data-change="set" name="folder" value="${esc(f.folder || '')}"></label><button class="btn plain" type="button" data-do="clear">Clear</button></div></div>`; };
@@ -493,8 +494,9 @@ function drawViewer() {
   const media = it.kind === 'video' && live ? `<video src="/media/${it.id}" poster="/preview/${it.id}" controls autoplay playsinline></video>`
     : `<img src="/${live && it.kind !== 'video' ? 'preview' : 'thumb'}/${it.id}" alt="${esc(it.name)}" draggable="false" style="transform:translate(${panX}px,${panY}px) scale(${zoom})">`;
   const facts = [['Date', day(it.taken)], ['Camera', it.camera || '—'], ['Size', size(it.size)], ['Dimensions', it.width ? `${it.width} × ${it.height}` : '—'], ['Drive', it.drive], ['Path', it.path || it.rel]];
+  const alike = (it.alike_items || []).length ? `<div><div class="small mute">Looks like</div><p class="small mute">These look alike but are not identical. Moving one still needs last-copy approval.</p><div class="valike">${it.alike_items.map((o) => `<button type="button" class="alike ${o.id === it.id ? 'on' : ''}" data-v="alike" data-id="${o.id}" title="${esc(o.name)}">${img(o)}<span>${esc(o.name)}${o.keep ? ' · keep' : ''}</span></button>`).join('')}</div><a class="small" href="#/" data-v="pile">Open in Similar</a></div>` : '';
   box.innerHTML = `<div class="vstage">${media}<div class="vbar"><button class="btn" type="button" data-v="close">Close <kbd>Esc</kbd></button><button class="btn" type="button" data-v="prev" ${it.prev ? '' : 'disabled'}>←</button><button class="btn" type="button" data-v="next" ${it.next ? '' : 'disabled'}>→</button><button class="btn" type="button" data-v="zin">+</button><button class="btn" type="button" data-v="zout">−</button></div>${live ? '' : `<div class="vnote">${esc(it.offline_message || `Plug in ${it.drive} to open the original.`)}</div>`}</div>
-  <aside class="vside"><h2>${esc(label(it))}</h2>${facts.map(([k, val]) => `<div><div class="small mute">${k}</div><div class="wrap">${esc(val)}</div></div>`).join('')}
+  <aside class="vside"><h2>${esc(label(it))}</h2>${it.alike ? '<p class="small">Similar photo</p>' : ''}${facts.map(([k, val]) => `<div><div class="small mute">${k}</div><div class="wrap">${esc(val)}</div></div>`).join('')}${alike}
   <button class="btn" type="button" data-v="reveal" ${live ? '' : 'disabled'}>Reveal in Finder</button>
   <button class="btn" type="button" data-v="copy" ${live ? '' : 'disabled'}>Copy to Desktop</button>
   <button class="btn" type="button" data-v="share" ${live ? '' : 'disabled'}>Share</button>
@@ -539,6 +541,8 @@ $('#viewer').addEventListener('click', guard(async (e) => {
   if (a === 'reveal') { await call('reveal', { id: looking.id }); say('Shown in Finder'); }
   if (a === 'copy') { const r = await call('copy', { id: looking.id }); say(`Copied ${r.name} to the Desktop`); }
   if (a === 'share') return shareItem();
+  if (a === 'alike' && b.dataset.id) return openViewer(+b.dataset.id);
+  if (a === 'pile') { ui.pile = 'sim'; ui.mode = 'grid'; closeViewer(); location.hash = '#/'; }
 }));
 
 let qTimer;

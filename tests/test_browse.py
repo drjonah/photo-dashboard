@@ -187,5 +187,139 @@ class CopyOut(Base):
         self.assertEqual(export.unique_path(d, "a.jpg").name, "a (3).jpg")
 
 
+def _ff(*args):
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True)
+
+
+def _picture(path, src, q=3):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ff("-f", "lavfi", "-i", src, "-frames:v", "1", "-q:v", str(q), path)
+    os.utime(path, (1_600_000_000, 1_600_000_000))
+    return path
+
+
+class SimilarBrowse(Base):
+    def scene(self, path, kind="mandel"):
+        src = ("mandelbrot=s=1600x1200:start_scale=3:end_scale=3:inner=convergence" if kind == "mandel"
+               else "color=0x2a9d8f:s=1600x1200,drawbox=x=100:y=300:w=500:h=500:c=0xe9c46a:t=fill")
+        return _picture(path, src)
+
+    def pair(self):
+        a = self.scene(self.a / "orig.jpg")
+        _ff("-i", a, "-vf", "scale=800:600", "-q:v", "8", self.b / "small.jpg")
+        os.utime(self.b / "small.jpg", (1_600_000_000, 1_600_000_000))
+        self.scene(self.a / "other.jpg", "box")
+        self.add(self.a, self.b)
+        return self.row("orig.jpg"), self.row("small.jpg"), self.row("other.jpg")
+
+    def test_similar_photos_stay_in_the_library_and_search(self):
+        orig, small, other = self.pair()
+        lib = browse.items(self.db, {})
+        names = {i["name"]: i for i in lib["items"]}
+        self.assertEqual(lib["total"], 3)
+        self.assertTrue(names["orig.jpg"]["alike"])
+        self.assertTrue(names["small.jpg"]["alike"])
+        self.assertFalse(names["other.jpg"]["alike"])
+        self.assertEqual(browse.items(self.db, {"q": "small"})["total"], 1)
+        self.assertEqual(browse.items(self.db, {"q": "orig"})["items"][0]["name"], "orig.jpg")
+        only = browse.items(self.db, {"similar": "yes"})
+        self.assertEqual({i["name"] for i in only["items"]}, {"orig.jpg", "small.jpg"})
+        rest = browse.items(self.db, {"similar": "no"})
+        self.assertEqual({i["name"] for i in rest["items"]}, {"other.jpg"})
+        detail = browse.item(self.db, orig["id"])
+        self.assertEqual({i["name"] for i in detail["alike_items"]}, {"orig.jpg", "small.jpg"})
+        self.assertTrue(any(i["keep"] and i["name"] == "orig.jpg" for i in detail["alike_items"]))
+        self.assertEqual(browse.item(self.db, other["id"])["alike_items"], [])
+        self.assertEqual(library.counts(self.db, {})["sim"]["count"], 2)
+
+
+PR3_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sources(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, volume TEXT NOT NULL, rel TEXT NOT NULL,
+  position INTEGER NOT NULL, last_scan TEXT, scan_state TEXT NOT NULL DEFAULT 'new',
+  total_bytes INTEGER, used_bytes INTEGER, last_errors INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS files(
+  id INTEGER PRIMARY KEY, source INTEGER NOT NULL, rel TEXT NOT NULL, dir TEXT NOT NULL,
+  name TEXT NOT NULL, ext TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
+  quick TEXT, full TEXT, kind TEXT NOT NULL, shot INTEGER NOT NULL DEFAULT 0,
+  taken TEXT, width INTEGER, height INTEGER, duration REAL,
+  camera TEXT, lat REAL, lon REAL, meta INTEGER NOT NULL DEFAULT 0,
+  parent INTEGER, live INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0,
+  item_size INTEGER NOT NULL DEFAULT 0, members TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'ok', protected INTEGER NOT NULL DEFAULT 0, decision TEXT,
+  copies INTEGER NOT NULL DEFAULT 1, is_extra INTEGER NOT NULL DEFAULT 0,
+  safe_extra INTEGER NOT NULL DEFAULT 0, keeper INTEGER,
+  UNIQUE(source, rel));
+CREATE INDEX IF NOT EXISTS f_taken ON files(taken);
+CREATE INDEX IF NOT EXISTS f_camera ON files(camera);
+CREATE TABLE IF NOT EXISTS keepers(full TEXT PRIMARY KEY, file INTEGER NOT NULL);
+"""
+
+MAIN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sources(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, volume TEXT NOT NULL, rel TEXT NOT NULL,
+  position INTEGER NOT NULL, last_scan TEXT, scan_state TEXT NOT NULL DEFAULT 'new',
+  total_bytes INTEGER, used_bytes INTEGER, last_errors INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS files(
+  id INTEGER PRIMARY KEY, source INTEGER NOT NULL, rel TEXT NOT NULL, dir TEXT NOT NULL,
+  name TEXT NOT NULL, ext TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
+  quick TEXT, full TEXT, kind TEXT NOT NULL, shot INTEGER NOT NULL DEFAULT 0,
+  taken TEXT, width INTEGER, height INTEGER, duration REAL,
+  camera TEXT, lat REAL, lon REAL, meta INTEGER NOT NULL DEFAULT 0,
+  parent INTEGER, live INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0,
+  item_size INTEGER NOT NULL DEFAULT 0, members TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'ok', protected INTEGER NOT NULL DEFAULT 0, decision TEXT,
+  copies INTEGER NOT NULL DEFAULT 1, is_extra INTEGER NOT NULL DEFAULT 0,
+  safe_extra INTEGER NOT NULL DEFAULT 0, keeper INTEGER,
+  phash TEXT, similar INTEGER,
+  UNIQUE(source, rel));
+CREATE INDEX IF NOT EXISTS f_similar ON files(similar);
+CREATE TABLE IF NOT EXISTS keepers(full TEXT PRIMARY KEY, file INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS similar_keepers(grp INTEGER PRIMARY KEY, file INTEGER NOT NULL);
+"""
+
+
+class Migrate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def seed(self, schema, extra_cols=""):
+        import sqlite3
+        from photocleanup.db import DB
+        home = self.tmp / "home"
+        home.mkdir()
+        con = sqlite3.connect(home / "library.db")
+        con.executescript(schema)
+        con.execute("INSERT INTO sources(name, volume, rel, position) VALUES('A','vol','',0)")
+        cols = "source, rel, dir, name, ext, size, mtime, kind, taken, camera, item_size" + extra_cols
+        vals = "1, 'a.jpg', '', 'a.jpg', '.jpg', 12, 1600000000000000000, 'photo', '2022-07-02T09:00:00', 'iPhone', 12"
+        if extra_cols:
+            vals += ", 'abcd', 1"
+        con.execute(f"INSERT INTO files({cols}) VALUES({vals})")
+        con.commit()
+        con.close()
+        return DB(home)
+
+    def check(self, db):
+        cols = {r["name"] for r in db.all("PRAGMA table_info(files)")}
+        self.assertTrue({"camera", "lat", "lon", "meta", "phash", "similar"} <= cols)
+        tables = {r["name"] for r in db.all("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertIn("similar_keepers", tables)
+        indexes = {r["name"] for r in db.all("SELECT name FROM sqlite_master WHERE type='index'")}
+        self.assertTrue({"f_similar", "f_taken", "f_camera"} <= indexes)
+        self.assertEqual(browse.count(db), 1)
+        self.assertEqual(browse.timeline(db, {})["total"], 1)
+        self.assertEqual(browse.items(db, {"q": "iPhone"})["total"], 1)
+        db.con.close()
+
+    def test_opens_an_index_from_the_library_branch(self):
+        self.check(self.seed(PR3_SCHEMA))
+
+    def test_opens_an_index_from_main_with_similar(self):
+        self.check(self.seed(MAIN_SCHEMA, extra_cols=", phash, similar"))
+
+
 if __name__ == "__main__":
     unittest.main()

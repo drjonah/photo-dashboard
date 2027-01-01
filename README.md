@@ -35,7 +35,7 @@ Live Photo video. You can choose a different copy for any photo.
   there isn't one. Photos in the Similar pile still appear here, marked Similar, with the lookalikes listed
   in the viewer.
 - **Search** matches the file name, folder, camera, place (the location saved in the photo) and dates such as
-  `2024`, `june 2024` or `2023-07-04`. Filters still apply.
+  `2024`, `june 2024` or `2023-07-04`. Filters still apply, including Similar.
 - **Unplugged drives** stay in the library. Thumbnails and details remain; each photo is marked unplugged.
   Open one and it asks you to plug the drive in to open the original. It becomes live when the drive is back.
 - **Viewer.** Click a photo in the library. ←/→ move, scroll or pinch to zoom, drag to pan, Esc closes.

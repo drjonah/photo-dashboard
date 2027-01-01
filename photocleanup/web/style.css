@@ -47,6 +47,7 @@ details.menu { position:relative; z-index:2 } .menu summary { list-style:none; c
 .tile.sel { box-shadow:0 0 0 3px #fff,0 0 0 6px var(--blue) } .tile.sel img { opacity:.55 }
 .tag { position:absolute; left:6px; bottom:6px; background:rgba(17,18,22,.78); color:#fff; font-size:12px; padding:1px 6px; border-radius:4px; pointer-events:none }
 .offbadge { position:absolute; right:6px; bottom:6px; background:rgba(255,255,255,.88); color:var(--mute); font-size:11px; font-weight:600; padding:1px 6px; border-radius:4px; pointer-events:none }
+.simbadge { position:absolute; left:6px; top:6px; background:rgba(17,18,22,.78); color:#fff; font-size:11px; font-weight:600; padding:1px 6px; border-radius:4px; pointer-events:none }
 .tile.off img { opacity:.82 }
 .lib { display:grid; grid-template-columns:minmax(0,1fr) 168px; gap:18px; align-items:start }
 .years { display:flex; flex-direction:column; gap:28px }
@@ -65,6 +66,7 @@ details.menu { position:relative; z-index:2 } .menu summary { list-style:none; c
 .vside h2 { font-size:16px; overflow-wrap:anywhere } .vside .mute { color:#a8adb8 } .vside .btn { background:#22252e; color:#fff; border-color:#3a3e4a } .vside .btn:hover { background:#2c303b }
 .vbar { position:absolute; left:12px; top:12px; display:flex; gap:6px; z-index:2 } .vbar .btn { background:rgba(17,18,22,.78); color:#fff; border-color:transparent }
 .vnote { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); background:rgba(17,18,22,.86); padding:8px 14px; border-radius:8px; font-size:14px }
+.valike { display:flex; flex-wrap:wrap; gap:8px } .alike { width:72px; padding:0; border:0; background:none; color:#fff; cursor:pointer; text-align:left } .alike img { width:72px; height:72px; object-fit:cover; border-radius:6px } .alike span { display:block; font-size:11px; color:#a8adb8; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .alike.on img { outline:2px solid #7aa2ff } .vside a { color:#c9d4ff }
 @media (max-width:760px) { .lib { grid-template-columns:1fr } .scrub { position:static; max-height:none; display:flex; flex-wrap:wrap; gap:4px } .scrub b { width:100% } #viewer { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) auto } .vside { max-height:40vh } .search { order:5; flex:1 1 100%; max-width:none } #top { flex-wrap:wrap } }
 .view { position:absolute; right:5px; top:5px; min-height:28px; padding:0 9px; border:0; border-radius:5px; background:rgba(17,18,22,.78); color:#fff; font-size:13px; font-weight:600; cursor:pointer; opacity:0 } .tile:hover .view,.view:focus-visible { opacity:1 }
 .noimg { width:100%; height:100%; min-height:60px; display:grid; place-items:center; padding:8px; font-size:13px; color:var(--mute); text-align:center; overflow-wrap:anywhere }

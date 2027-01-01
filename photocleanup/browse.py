@@ -35,6 +35,10 @@ def where(f):
         args.append(f["camera"])
     if f.get("place") in ("yes", "no"):
         sql.append(f"lat IS {'NOT ' if f['place'] == 'yes' else ''}NULL")
+    if f.get("similar") == "yes":
+        sql.append(f"is_extra=0 AND {library.ALIKE}")
+    elif f.get("similar") == "no":
+        sql.append(f"NOT (is_extra=0 AND {library.ALIKE})")
     if f.get("box"):
         west, south, east, north = (float(x) for x in f["box"])
         sql.append("lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?")
@@ -53,6 +57,7 @@ def public(r, online):
     item["offline"] = r["source"] not in online
     item["rel"] = r["rel"]
     item["drive"] = None
+    item["alike"] = bool(r["similar"] and not r["is_extra"])
     return item
 
 
@@ -137,7 +142,26 @@ def item(db, fid, f=None):
     out["prev"] = prv["id"] if prv else None
     kids = db.all("SELECT id, name, kind, rel, size FROM files WHERE parent=? AND state='ok'", (r["id"],))
     out["parts"] = [dict(k) for k in kids]
+    out["alike_items"] = alike_items(db, r, online)
     return out
+
+
+def alike_items(db, r, online):
+    """Lookalikes in the same similar group, including this photo."""
+    if not r["similar"] or r["is_extra"]:
+        return []
+    names = {s["id"]: s["name"] for s in db.all("SELECT id, name FROM sources")}
+    group = library.similar_group(db, r["similar"])
+    out = []
+    for it in group["items"]:
+        row = db.one("SELECT * FROM files WHERE id=?", (it["id"],))
+        if not row:
+            continue
+        item = public(row, online)
+        item["drive"] = names.get(row["source"], "Removed drive")
+        item["keep"] = it["id"] == it["keeper"]
+        out.append(item)
+    return out if len(out) > 1 else []
 
 
 def original_path(db, fid):
