@@ -422,15 +422,6 @@ function review() {
   return v;
 }
 
-function searchView(q) {
-  const v = { items: [], total: 0, q, clip_error: null };
-  v.load = async () => { const r = await call('search?' + query({ q: v.q, limit: 200 })); v.items = r.items; v.total = r.total; v.clip_error = r.clip_error || null; };
-  v.html = () => `<div class="row between"><div><a class="small b" href="#/">Back</a><h1>Search</h1><p class="mute">${v.total ? some(v.total, 'match', 'matches') : 'Nothing matches'} for “${esc(v.q)}”</p>${v.clip_error ? `<p class="mute">Natural-language search could not run: ${esc(v.clip_error)}</p>` : ''}</div></div>
-    ${v.items.length ? `<div class="grid">${v.items.map((i) => `<div class="hit"><div class="tile" data-id="${i.id}"><button type="button" data-do="open" aria-label="${esc(i.name)}">${img(i)}</button></div><div class="why">${(i.why || []).map(esc).join(' · ')}</div></div>`).join('')}</div>` : '<div class="empty"><h2>Nothing matches</h2></div>'}`;
-  v.acts = { open(el) { window.open('/preview/' + idOf(el), '_blank'); } };
-  return v;
-}
-
 function log() {
   const v = { rows: [] };
   v.load = async () => { v.rows = await call('log'); };
@@ -440,7 +431,7 @@ function log() {
 
 // ---- library, search, viewer ----
 let looking = null, zoom = 1, panX = 0, panY = 0, dragPan = null;
-const libTile = (it) => `<div class="tile ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>`;
+const libTile = (it) => `<div class="hit"><div class="tile ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>${it.why?.length ? `<div class="why">${it.why.map(esc).join(' · ')}</div>` : ''}</div>`;
 
 function libraryView() {
   const v = { timeline: { years: [], total: 0 }, days: {}, cameras: [], io: null };
@@ -469,7 +460,10 @@ function libraryView() {
       return `<section class="dayblock" id="day-${esc(d.day)}" data-day="${esc(d.day)}"><h3>${esc(dayName(d.day))} · ${some(d.count, 'item')}</h3><div class="grid" style="min-height:${items ? '0' : rows * 156}px">${items ? items.map(libTile).join('') : ''}</div></section>`;
     }).join('')}</section>`).join('')}</section>`).join('')}</div>
     <nav class="scrub" aria-label="Jump to a date">${years.map((y) => `<b>${esc(y.year)}</b>${y.months.map((m) => `<button type="button" data-do="jump" data-to="month-${esc(m.month)}">${month(m.month).replace(' ' + y.year, '')} <span class="mute">${n(m.count)}</span></button>`).join('')}`).join('')}</nav></div>`;
-    return `${driveStrip()}<div class="row between"><nav class="piles"><a class="pile on" href="#/library">Library <span>${n(v.timeline.total)}</span></a>${PILES.map(([id, t]) => `<a class="pile" href="#/" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></a>`).join('')}</nav>
+    const idx = state.index || {}, clip = idx.clip || {};
+    const smart = `<section class="panel"><div class="row between"><div><b>Finding photos</b><div class="small mute">${idx.running ? `${esc(idx.phase)} ${n(idx.done)} of ${n(idx.total)}` : idx.error ? esc(idx.error) : 'Labels, text in photos and place names are read on this Mac after a scan.'}</div></div><div class="row">${idx.running ? '<button class="btn" type="button" data-do="indexpause">Pause</button>' : '<button class="btn" type="button" data-do="indexstart">Read photos</button>'}</div></div>
+    <div class="row between"><div><b>Natural-language search</b><div class="small mute">${clip.enabled ? `On. Model ${esc(clip.model || '')}${clip.backend ? ', ' + esc(clip.backend) : ''}.` : `Off. Turning it on downloads about ${esc(clip.download_label || '919 MB')} once. Photos never leave this Mac.`}</div></div>${clip.enabled ? '<button class="btn" type="button" data-do="clipoff">Turn off</button>' : ui.clipAsk ? `<div class="row"><button class="btn blue" type="button" data-do="clipon">Download ${esc(clip.download_label || '919 MB')} and turn on</button><button class="btn" type="button" data-do="clipcancel">Cancel</button></div>` : '<button class="btn" type="button" data-do="clipask">Turn on</button>'}</div></section>`;
+    return `${driveStrip()}${smart}<div class="row between"><nav class="piles"><a class="pile on" href="#/library">Library <span>${n(v.timeline.total)}</span></a>${PILES.map(([id, t]) => `<a class="pile" href="#/" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></a>`).join('')}</nav>
     <div class="row"><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button></div></div>
     ${filters()}${ui.q ? `<p class="mute">Results for “${esc(ui.q)}” · ${some(v.timeline.total, 'item')}</p>` : `<p class="mute">${some(v.timeline.total, 'item')}${ui.only.length === 1 ? ` on ${esc(drive(ui.only[0]).name)}` : ` across ${some(state.drives.length, 'drive')}`}</p>`}${body}`;
   };
@@ -496,6 +490,12 @@ function libraryView() {
     set(el) { ui.filter[el.name] = el.value; return clean(); },
     clear() { ui.filter = {}; ui.only = []; ui.q = ''; $('#q').value = ''; return clean(); },
     only(el) { const id = idOf(el); ui.only = ui.only.includes(id) ? ui.only.filter((x) => x !== id) : [...ui.only, id]; return clean(); },
+    async indexpause() { await call('index/pause', {}); await refresh(); },
+    async indexstart() { await call('index/start', {}); await refresh(); },
+    clipask() { ui.clipAsk = true; paint(); },
+    clipcancel() { ui.clipAsk = false; paint(); },
+    async clipon() { ui.clipAsk = false; await call('clip/enable', {}); await refresh(); },
+    async clipoff() { await call('clip/disable', {}); await refresh(); },
   };
   v.key = async (e) => { if (e.key === 'Escape' && (ui.q || Object.values(ui.filter).some(Boolean))) { ui.filter = {}; ui.q = ''; $('#q').value = ''; return clean(); } };
   return v;

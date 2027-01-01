@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from photocleanup import clipsearch, indexer, places, smartsearch, vision
+from photocleanup import browse, clipsearch, indexer, places, search, smartsearch, vision
 from photocleanup.server import App
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,6 +81,10 @@ class SmartIndex(unittest.TestCase):
             self.db.con.execute(
                 "INSERT INTO places(file,city,region,country,cc) VALUES(?,?,?,?,?)",
                 (ticket["id"], "San Diego", "California", "United States", "US"))
+        self.db.run("UPDATE files SET city=?, region=?, country=?, labels=?, ocr=? WHERE id=?",
+                    ("San Diego", "California", "United States", "document",
+                     "BOARDING PASS SAN DIEGO", ticket["id"]))
+        self.db.run("UPDATE files SET labels=?, ocr=? WHERE id=?", ("dog", "", dog["id"]))
         indexer.refresh_fts(self.db, ticket["id"])
         indexer.refresh_fts(self.db, dog["id"])
 
@@ -104,6 +108,13 @@ class SmartIndex(unittest.TestCase):
 
         fts = self.db.all("SELECT rowid FROM smart_fts WHERE smart_fts MATCH ?", ('"boarding"',))
         self.assertEqual([r["rowid"] for r in fts], [ticket["id"]])
+
+        lib_text = browse.items(self.db, {"q": "boarding pass"})
+        self.assertEqual(lib_text["items"][0]["name"], "ticket.jpg")
+        lib_city = browse.items(self.db, {"q": "San Diego"})
+        self.assertTrue(any(i["name"] == "ticket.jpg" for i in lib_city["items"]))
+        w, _a = search.clause("retriever")
+        self.assertIn("labels", w)
 
     def test_clip_path_is_mocked_and_ranked(self):
         self.add_photo("a.jpg")
@@ -129,6 +140,12 @@ class SmartIndex(unittest.TestCase):
             as_text = smartsearch.search(self.db, "kid on a beach at sunset", "200", clip_on=True)
         self.assertEqual(as_text["items"][0]["name"], "a.jpg")
         self.assertNotIn("clip_error", as_text)
+        self.db.set_setting("clip_enabled", "1")
+        with mock.patch.object(clipsearch, "ready", return_value=True), \
+             mock.patch.object(clipsearch, "embed_text", return_value=[0.9, 0.1]):
+            lib = browse.items(self.db, {"q": "kid on a beach at sunset"})
+        self.assertEqual(lib["items"][0]["name"], "a.jpg")
+        self.assertTrue(any(w.startswith("looks like") for w in lib["items"][0].get("why") or []))
 
     def test_unchanged_files_are_skipped(self):
         self.add_photo("x.jpg")

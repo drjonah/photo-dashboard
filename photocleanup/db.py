@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS files(
   copies INTEGER NOT NULL DEFAULT 1, is_extra INTEGER NOT NULL DEFAULT 0,
   safe_extra INTEGER NOT NULL DEFAULT 0, keeper INTEGER,
   phash TEXT, similar INTEGER,
+  city TEXT, region TEXT, country TEXT, labels TEXT, ocr TEXT,
   UNIQUE(source, rel));
 CREATE INDEX IF NOT EXISTS f_full ON files(full);
 CREATE INDEX IF NOT EXISTS f_quick ON files(quick);
@@ -73,7 +74,9 @@ class DB:
         have = {r["name"] for r in self.con.execute("PRAGMA table_info(files)")}
         for col, kind in (("camera", "TEXT"), ("lat", "REAL"), ("lon", "REAL"),
                           ("meta", "INTEGER NOT NULL DEFAULT 0"),
-                          ("phash", "TEXT"), ("similar", "INTEGER")):
+                          ("phash", "TEXT"), ("similar", "INTEGER"),
+                          ("city", "TEXT"), ("region", "TEXT"), ("country", "TEXT"),
+                          ("labels", "TEXT"), ("ocr", "TEXT")):
             if col not in have:
                 self.con.execute(f"ALTER TABLE files ADD COLUMN {col} {kind}")
         # Indexes and tables added after the first release. Safe on an index from either later version.

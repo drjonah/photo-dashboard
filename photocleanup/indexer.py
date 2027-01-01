@@ -19,6 +19,24 @@ def labels_text(labels):
     return " ".join(names)
 
 
+def sync_search_columns(db):
+    """Copy Vision and place names onto files so search.clause can read them."""
+    with db:
+        db.con.execute(
+            "UPDATE files SET city=(SELECT city FROM places WHERE file=files.id), "
+            "region=(SELECT region FROM places WHERE file=files.id), "
+            "country=(SELECT country FROM places WHERE file=files.id) "
+            "WHERE id IN (SELECT file FROM places)")
+        for r in db.con.execute("SELECT file, labels, ocr FROM vision"):
+            labels = []
+            try:
+                labels = json.loads(r["labels"] or "[]")
+            except (TypeError, ValueError):
+                labels = []
+            db.con.execute("UPDATE files SET labels=?, ocr=? WHERE id=?",
+                           (labels_text(labels), r["ocr"] or "", r["file"]))
+
+
 def refresh_fts(db, file_id):
     r = db.one(f"SELECT f.id, f.name, f.camera, f.taken, p.city, p.region, p.country, v.labels, v.ocr "
                f"FROM files f LEFT JOIN places p ON p.file=f.id LEFT JOIN vision v ON v.file=f.id "
@@ -90,6 +108,7 @@ class Indexer:
             while not self.stop.is_set():
                 self.again = False
                 drop_orphans(self.db)
+                sync_search_columns(self.db)
                 self._places()
                 if self.stop.is_set():
                     return
@@ -137,10 +156,14 @@ class Indexer:
                     self.db.con.execute(
                         "INSERT OR REPLACE INTO places(file,city,region,country,cc) VALUES(?,?,?,?,?)",
                         (r["id"], hit["city"], hit["region"], hit["country"], hit["cc"]))
+                    self.db.con.execute("UPDATE files SET city=?, region=?, country=? WHERE id=?",
+                                        (hit["city"], hit["region"], hit["country"], r["id"]))
                 else:
                     self.db.con.execute(
                         "INSERT OR REPLACE INTO places(file,city,region,country,cc) VALUES(?,?,?,?,?)",
                         (r["id"], None, None, None, None))
+                    self.db.con.execute("UPDATE files SET city=NULL, region=NULL, country=NULL WHERE id=?",
+                                        (r["id"],))
             refresh_fts(self.db, r["id"])
             self.n += 1
 
@@ -181,6 +204,8 @@ class Indexer:
                         "INSERT OR REPLACE INTO vision(file,quick,labels,ocr,at) VALUES(?,?,?,?,?)",
                         (r["id"], r["quick"], json.dumps(got["labels"]), got["ocr"],
                          datetime.now().isoformat()[:19]))
+                    self.db.con.execute("UPDATE files SET labels=?, ocr=? WHERE id=?",
+                                        (labels_text(got["labels"]), got["ocr"], r["id"]))
                 refresh_fts(self.db, r["id"])
                 self.vision_s += time.monotonic() - t0
                 self.vision_n += 1
@@ -189,6 +214,7 @@ class Indexer:
                     self.db.con.execute(
                         "INSERT OR REPLACE INTO vision(file,quick,labels,ocr,at) VALUES(?,?,?,?,?)",
                         (r["id"], r["quick"], "[]", "", datetime.now().isoformat()[:19]))
+                    self.db.con.execute("UPDATE files SET labels='', ocr='' WHERE id=?", (r["id"],))
             finally:
                 if cleanup and src:
                     try:

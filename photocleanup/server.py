@@ -235,7 +235,7 @@ class App:
     def ids_for(self, b):
         if "ids" in b:
             return [int(i) for i in b["ids"]]
-        w, a = library.pile_sql(b["pile"], b.get("filter") or {})
+        w, a = library.pile_sql(b["pile"], b.get("filter") or {}, self.db)
         return [r["id"] for r in self.db.all(f"SELECT id FROM files WHERE {w}", a)]
 
     def get(self, path, q):
