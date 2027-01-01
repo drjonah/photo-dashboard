@@ -434,6 +434,8 @@ let looking = null, zoom = 1, panX = 0, panY = 0, dragPan = null;
 const libTile = (it, sel) => `<div class="hit"><div class="tile ${sel ? 'sel' : ''} ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button><button type="button" class="heart ${it.fav ? 'on' : ''}" data-do="fav" aria-pressed="${!!it.fav}" aria-label="${it.fav ? 'Remove from favorites' : 'Favorite'}">${it.fav ? '♥' : '♡'}</button><button type="button" class="pickbox" data-do="pick" aria-pressed="${!!sel}" aria-label="Select ${esc(it.name)}">${sel ? '✓' : ''}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>${it.why?.length ? `<div class="why">${it.why.map(esc).join(' · ')}</div>` : ''}</div>`;
 const libNav = (on) => `<nav class="libnav"><a href="#/library" class="${on === 'timeline' ? 'on' : ''}">Timeline</a><a href="#/library/events" class="${on === 'events' || on === 'event' ? 'on' : ''}">Events</a><a href="#/library/favorites" class="${on === 'favorites' ? 'on' : ''}">Favorites <span class="mute">${n(state.favorites || 0)}</span></a><a href="#/library/albums" class="${on === 'albums' || on === 'album' ? 'on' : ''}">Albums</a><a href="#/library/onthisday" class="${on === 'onthisday' ? 'on' : ''}">On this day</a></nav>`;
 const range = (a, b) => { const x = day(a), y = day(b); return x === y ? x : `${x} – ${y}`; };
+const shortDay = (t) => t ? new Date(t.slice(0, 10) + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+const shortRange = (a, b) => { const x = shortDay(a), y = shortDay(b); return x === y ? x : `${x} – ${y}`; };
 const albumOpts = () => (state.albums || []).map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
 const selBar = (v, extra = '') => v.sel.size ? `<div class="selbar row"><b>${n(v.sel.size)} selected</b><button class="btn" type="button" data-do="favsel">Favorite <kbd>F</kbd></button>${(state.albums || []).length ? `<select data-change="addalbum" aria-label="Add to album"><option value="">Add to album</option>${albumOpts()}</select>` : ''}${extra}<button class="btn plain" type="button" data-do="none">Clear</button></div>` : '';
 
@@ -524,7 +526,7 @@ function eventsView() {
   const v = { trips: [], events: [] };
   v.load = async () => { const r = await call('events'); v.trips = r.trips; v.events = r.events; };
   v.html = () => {
-    const block = (title, list, kind) => `<section><h2>${title}</h2>${list.length ? `<div class="cards">${list.map((e) => card(`#/library/event/${e.id}`, e.cover, e.name, range(e.start, e.end), e.count)).join('')}</div>` : `<p class="mute">No ${kind} yet. They appear after photos are grouped by time and place.</p>`}</section>`;
+    const block = (title, list, kind) => `<section><h2>${title}</h2>${list.length ? `<div class="cards">${list.map((e) => card(`#/library/event/${e.id}`, e.cover, e.name, shortRange(e.start, e.end), e.count)).join('')}</div>` : `<p class="mute">No ${kind} yet. They appear after photos are grouped by time and place.</p>`}</section>`;
     return `${driveStrip()}${libNav('events')}<h1>Events and trips</h1>${block('Trips', v.trips, 'trips')}${block('Events', v.events, 'events')}`;
   };
   return v;
@@ -533,7 +535,7 @@ function eventsView() {
 function collectionView(kind, id) {
   const v = { items: [], total: 0, sel: new Set(), meta: null, albums: [] };
   const filt = () => {
-    const f = filter();
+    const f = { ...filter(), q: '' };
     if (kind === 'favorites') f.fav = 'yes';
     if (kind === 'album') f.album = id;
     if (kind === 'event') f.event = id;
@@ -586,7 +588,7 @@ function albumsView() {
 
 function onThisDayView() {
   const v = { data: { years: [], total: 0, today: '' }, sel: new Set() };
-  v.load = async () => { v.data = await call('onthisday?' + query({ filter: filter() })); };
+  v.load = async () => { v.data = await call('onthisday?' + query({ filter: { ...filter(), q: '' } })); };
   v.html = () => {
     const years = v.data.years || [];
     const body = !years.length ? `<div class="empty"><h2>No photos from this day in past years</h2></div>` : years.map((y) => `<section class="year"><h1>${esc(y.year)} <span class="mute small">${n(y.count)}</span></h1><div class="grid">${y.items.map((it) => libTile(it, v.sel.has(it.id))).join('')}</div></section>`).join('');
@@ -594,7 +596,7 @@ function onThisDayView() {
   };
   const ids = () => [...v.sel];
   v.acts = {
-    look(el) { return openViewer(idOf(el), { ...filter(), onthisday: true }); },
+    look(el) { return openViewer(idOf(el), { ...filter(), q: '', onthisday: true }); },
     pick(el) { const i = idOf(el); v.sel.has(i) ? v.sel.delete(i) : v.sel.add(i); paint(); },
     none() { v.sel.clear(); paint(); },
     async fav(el) { await call('fav', { id: idOf(el), toggle: true }); await refresh(); },
@@ -623,7 +625,7 @@ function drawViewer() {
   box.innerHTML = `<div class="vstage">${media}<div class="vbar"><button class="btn" type="button" data-v="close">Close <kbd>Esc</kbd></button><button class="btn" type="button" data-v="prev" ${it.prev ? '' : 'disabled'}>←</button><button class="btn" type="button" data-v="next" ${it.next ? '' : 'disabled'}>→</button><button class="btn" type="button" data-v="zin">+</button><button class="btn" type="button" data-v="zout">−</button><button class="btn" type="button" data-v="fav">${it.fav ? '♥ Favorited' : '♡ Favorite'} <kbd>F</kbd></button></div>${live ? '' : `<div class="vnote">${esc(it.offline_message || `Plug in ${it.drive} to open the original.`)}</div>`}</div>
   <aside class="vside"><h2>${esc(label(it))}</h2>${it.alike ? '<p class="small">Similar photo</p>' : ''}${facts.map(([k, val]) => `<div><div class="small mute">${k}</div><div class="wrap">${esc(val)}</div></div>`).join('')}
   <div><div class="small mute">Albums</div><div class="wrap">${albums}</div></div>
-  ${(state.albums || []).length ? `<label class="small mute">Add to album<select data-v="addalbum">${'<option value="">Choose an album</option>' + albumOpts()}</select></label>` : ''}
+  ${(state.albums || []).length ? `<label class="small mute">Add to album<select data-v="addalbum" aria-label="Add to album">${'<option value="">Choose an album</option>' + albumOpts()}</select></label>` : ''}
   ${(it.album_list || []).length ? `<button class="btn" type="button" data-v="unalbum">Remove from ${esc(it.album_list[0].name)}</button>` : ''}
   ${alike}
   <button class="btn" type="button" data-v="reveal" ${live ? '' : 'disabled'}>Reveal in Finder</button>
@@ -686,7 +688,7 @@ $('#viewer').addEventListener('change', guard(async (e) => {
 }));
 
 let qTimer;
-const applySearch = () => { ui.q = $('#q').value.trim(); if (ui.q && !location.hash.startsWith('#/library')) location.hash = '#/library'; else refresh(); };
+const applySearch = () => { ui.q = $('#q').value.trim(); if (ui.q && location.hash !== '#/library') location.hash = '#/library'; else refresh(); };
 app.addEventListener('submit', guard(async (e) => {
   const form = e.target.closest('[data-album-create]');
   if (!form) return;
@@ -743,6 +745,7 @@ async function route() {
   shown = location.hash;
   const [name, a, ...rest] = location.hash.replace(/^#\/?/, '').split('/'), b = decodeURIComponent(rest.join('/'));
   closeMenus();
+  if (name === 'library' && a && ui.q) { ui.q = ''; $('#q').value = ''; }
   const libraryRoute = () => a === 'events' ? eventsView() : a === 'event' ? collectionView('event', +b || +rest[0]) : a === 'favorites' ? collectionView('favorites') : a === 'albums' ? albumsView() : a === 'album' ? collectionView('album', +b || +rest[0]) : a === 'onthisday' ? onThisDayView() : libraryView();
   view = { match: () => match(+a, b), folders: () => folders(+a, b), review, log, library: libraryRoute }[name]?.() || main();
   scrollTo(0, 0); await guard(refresh)();

@@ -188,7 +188,7 @@ def build(root, home):
     shutil.copy2(trip_files[0], backup / "SD_from_backup.JPG")
     party = main_ / "Photos/Party"
     for i in range(8):
-        shot(party / f"PARTY_{i}.JPG", datetime(2022, 10, 8, 18, 5 + i * 8),
+        shot(party / f"PARTY_{i}.JPG", datetime(2022, 10, 8, 18, 4 + i * 6),
              "iPhone 13 Pro", portland[0], portland[1], COLORS[(i + 3) % 10], "party")
     memory = main_ / "Photos/On this day"
     for year in (2022, 2023, 2024, 2025):
