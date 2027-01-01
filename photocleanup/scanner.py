@@ -62,6 +62,8 @@ class Scan(threading.Thread):
             library.bundle(self.db, self.sid, d)
         self.confirm()
         library.regroup(self.db)
+        self.fingerprint()
+        library.regroup_similar(self.db)
 
     def walk(self, root):
         """List media files. Folders that can't be read are reported, not treated as empty."""
@@ -121,7 +123,7 @@ class Scan(threading.Thread):
                         "size=excluded.size, mtime=excluded.mtime, quick=excluded.quick, kind=excluded.kind, "
                         "shot=excluded.shot, taken=excluded.taken, width=excluded.width, height=excluded.height, "
                         "duration=excluded.duration, camera=excluded.camera, lat=excluded.lat, lon=excluded.lon, "
-                        "meta=excluded.meta, full=NULL, decision=NULL, parent=NULL, members='', "
+                        "meta=excluded.meta, full=NULL, phash=NULL, similar=NULL, decision=NULL, parent=NULL, members='', "
                         "copies=1, is_extra=0, safe_extra=0, keeper=NULL, state='ok'", row)
             batch.clear()
 
@@ -168,8 +170,9 @@ class Scan(threading.Thread):
                 st = os.stat(path)
                 if (st.st_size, st.st_mtime_ns) == (r["size"], r["mtime"]):
                     i = media.info(path, r["ext"], r["mtime"])
-                    self.db.run("UPDATE files SET camera=?, lat=?, lon=?, meta=? WHERE id=?",
-                                (i["camera"], i["lat"], i["lon"], media.META, r["id"]))
+                    self.db.run("UPDATE files SET camera=?, lat=?, lon=?, shot=?, width=?, height=?, taken=?, meta=? WHERE id=?",
+                                (i["camera"], i["lat"], i["lon"], i["shot"], i["width"], i["height"], i["taken"],
+                                 media.META, r["id"]))
             except Exception:
                 self.errors += 1
             self.n += 1
@@ -201,6 +204,28 @@ class Scan(threading.Thread):
                     full = media.full_hash(path, lambda _: self.check())
                     self.db.run("UPDATE files SET full=? WHERE id=? AND size=? AND mtime=?",
                                 (full, r["id"], r["size"], r["mtime"]))
+            except OSError:
+                self.errors += 1
+            self.n += 1
+
+    def fingerprint(self):
+        """pHash photos that don't have one yet, on every plugged-in drive."""
+        roots = {s["id"]: drives.root(s) for s in self.db.all("SELECT * FROM sources")}
+        todo = [r for r in self.db.all(
+            "SELECT id, source, rel, ext, size, mtime FROM files WHERE state='ok' AND parent IS NULL "
+            "AND kind='photo' AND (phash IS NULL OR length(phash)<22) ORDER BY source, rel")
+            if roots.get(r["source"])]
+        self.phase, self.n, self.total = "Comparing photos", 0, len(todo)
+        for r in todo:
+            self.check()
+            path = os.path.join(roots[r["source"]], r["rel"])
+            try:
+                st = os.stat(path)
+                if (st.st_size, st.st_mtime_ns) == (r["size"], r["mtime"]):
+                    digest = media.phash(path, r["ext"])
+                    if digest:
+                        self.db.run("UPDATE files SET phash=? WHERE id=? AND size=? AND mtime=?",
+                                    (digest, r["id"], r["size"], r["mtime"]))
             except OSError:
                 self.errors += 1
             self.n += 1

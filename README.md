@@ -18,7 +18,9 @@ Before pointing it at a real drive, copy a few photos to a folder and add that f
 1. **Scan.** Reads every HEIC, JPG, PNG, MOV and MP4. It never changes a file. You can pause, and a rescan
    reads only new or changed files. Drives you have scanned are checked for new photos when the app opens and when
    you plug them in. Unplugged drives stay in the list.
-2. **Review.** Three piles: Duplicates, Screenshots, Everything else. In "One at a time", use ← delete,
+2. **Review.** Four piles: Duplicates, Similar, Screenshots, Everything else. Similar photos look alike
+   (resized, re-saved or burst shots) but are not identical. Pick which to keep; moving another needs the same
+   approval as a photo with no other copy. In "One at a time", use ← delete,
    → keep, ↓ skip, Z undo, Space to play or pause and Esc to go back. In the grid, select photos and press D or K. Shift-click selects a range.
 3. **Move.** Marked files go to a `To Delete (Photo Cleanup)` folder on their own drive. You can restore them.
 4. **Empty.** Deletes those files for good, and only when you confirm it.
@@ -36,7 +38,7 @@ Live Photo video. You can choose a different copy for any photo.
 
 ## Safety rules
 
-- Files are called identical only after both are read in full and match.
+- Files are called identical only after both are read in full and match. Photos that only look alike are never treated as copies.
 - Before an extra copy moves, it and the kept copy are both read in full again. If the kept copy is missing,
   changed or unplugged, nothing moves.
 - Photos with no other copy need a separate approval.
@@ -55,6 +57,6 @@ Set `PHOTO_CLEANUP_HOME` to use another folder.
 | File | Job |
 | --- | --- |
 | `scanner.py` | Read-only scan of a drive |
-| `library.py` | Grouping, duplicates, piles, decisions |
+| `library.py` | Grouping, duplicates, similar photos, piles, decisions |
 | `mover.py` | The only code that moves or deletes files |
 | `server.py`, `web/` | Local server and the dashboard |

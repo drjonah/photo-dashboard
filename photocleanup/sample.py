@@ -79,7 +79,8 @@ def build(root, home):
     made = []
     for i in range(30):
         a, b = COLORS[i % 10], COLORS[(i * 3 + 4) % 10]
-        src = SCENES[i % len(SCENES)].format(a=a, b=b, i=i + 1, x=100 + i * 30, z=round(3 / (i + 1), 3))
+        src = (SCENES[i % len(SCENES)].format(a=a, b=b, i=i + 1, x=100 + i * 30, z=round(3 / (i + 1), 3))
+               + f",drawbox=x={40 + i * 35}:y={60 + i * 20}:w=220:h=220:c=0x{COLORS[(i + 5) % 10]}:t=fill")
         heic = i % 3 == 0
         jpg = photos / f"IMG_{3300 + i}.JPG"
         _ff("-f", "lavfi", "-i", src, "-frames:v", 1, "-q:v", 2 + i % 6, jpg)
@@ -129,6 +130,21 @@ def build(root, home):
         shutil.copy2(p, misc / f"copy of {p.name}")
     for p in sorted(shots.iterdir())[:4]:
         shutil.copy2(p, misc)
+    alike = old / "resized copies"  # same pictures, not the same bytes
+    alike.mkdir()
+    jpgs = [p for p in made if p.suffix.lower() in {".jpg", ".jpeg"}]
+    if jpgs:
+        _ff("-i", jpgs[0], "-vf", "scale=800:600", "-q:v", "8", alike / "resized copy.JPG")
+        _stamp(alike / "resized copy.JPG", datetime(2022, 8, 2))
+        src = jpgs[1] if len(jpgs) > 1 else jpgs[0]
+        _ff("-i", src, "-q:v", "18", alike / "saved from Messages.JPG")
+        _stamp(alike / "saved from Messages.JPG", datetime(2022, 8, 3))
+    jpg_shot = shots / "IMG_4200.JPG"
+    _ff("-f", "lavfi", "-i",
+        "color=0xe76f51:s=1170x2532,drawbox=x=80:y=180:w=1010:h=160:c=white:t=fill,"
+        "drawbox=x=80:y=420:w=1010:h=700:c=0x264653:t=fill,"
+        "drawbox=x=80:y=1200:w=480:h=480:c=0xf4a261:t=fill", "-frames:v", 1, "-q:v", "4", jpg_shot)
+    _stamp(jpg_shot, datetime(2023, 11, 5))
     db = DB(home)
     for i, d in enumerate((main_, old)):
         db.run("INSERT INTO sources(name,volume,rel,position) VALUES(?,?,?,?)",

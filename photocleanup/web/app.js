@@ -194,8 +194,8 @@ class PhotoMap {
 }
 
 // ---- main page ----
-const PILES = [['dup', 'Duplicates'], ['shot', 'Screenshots'], ['rest', 'Everything else']];
-const MODES = { dup: [['grid', 'Copies'], ['folders', 'Folders'], ['one', 'One at a time']], shot: [['grid', 'Grid'], ['map', 'Map'], ['one', 'One at a time']], rest: [['grid', 'Grid'], ['map', 'Map'], ['one', 'One at a time']] };
+const PILES = [['dup', 'Duplicates'], ['sim', 'Similar'], ['shot', 'Screenshots'], ['rest', 'Everything else']];
+const MODES = { dup: [['grid', 'Copies'], ['folders', 'Folders'], ['one', 'One at a time']], sim: [['grid', 'Copies'], ['one', 'One at a time']], shot: [['grid', 'Grid'], ['map', 'Map'], ['one', 'One at a time']], rest: [['grid', 'Grid'], ['map', 'Map'], ['one', 'One at a time']] };
 function main() {
   const v = { items: [], groups: [], total: 0, sel: new Set(), all: false, last: null, skipped: new Set(), start: null, cameras: [], map: null, ext: null };
   if (!MODES[ui.pile].some(([m]) => m === ui.mode)) ui.mode = 'grid';
@@ -210,7 +210,7 @@ function main() {
       if (v.start) { const s = v.start; v.items = [s, ...v.items.filter((i) => i.id !== s.id)]; }
       return;
     }
-    if (ui.pile === 'dup') {
+    if (ui.pile === 'dup' || ui.pile === 'sim') {
       const g = await call('groups?' + query({ ...p, limit: more ? v.groups.length + 20 : Math.max(20, v.groups.length) })); v.groups = g.groups; v.total = g.total; v.items = g.groups.flatMap((x) => x.items); return;
     }
     if (ui.mode === 'map') {
@@ -240,14 +240,15 @@ function main() {
   const one = () => {
     const it = v.current(); if (!it) return nothing();
     const facts = [day(it.taken), size(it.size), it.width ? `${it.width} × ${it.height}` : '', it.camera || ''].filter(Boolean).join(' · ');
-    const copy = ui.pile === 'dup' ? `Also on ${path({ source: it.keeper_source, dir: it.keeper_dir })}${it.safe_extra ? '' : ', but this copy has a part that one lacks'}` : it.copies > 1 ? `Delete marks all ${it.copies} copies` : 'Only copy';
+    const copy = ui.pile === 'dup' ? `Also on ${path({ source: it.keeper_source, dir: it.keeper_dir })}${it.safe_extra ? '' : ', but this copy has a part that one lacks'}` : ui.pile === 'sim' ? 'Looks like another photo. Moving it needs the same approval as a photo with no other copy' : it.copies > 1 ? `Delete marks all ${it.copies} copies` : 'Only copy';
     return `<div class="stage ${ui.showFilters ? 'short' : ''}" data-do="aside">${stage(it)}</div><div class="row between"><div class="wrap grow"><b>${esc(label(it))}</b> <span class="mute">${esc(facts)}</span><div class="small mute">${esc(path(it))} · ${esc(copy)}</div></div>${it.lat !== null && ui.pile !== 'dup' ? '<button class="btn" type="button" data-do="where">Show on map</button>' : ''}</div>
     <div class="acts"><button class="btn red" type="button" data-do="del">Delete <kbd>←</kbd></button><button class="btn" type="button" data-do="undo">Undo <kbd>Z</kbd></button><button class="btn" type="button" data-do="skip">Skip <kbd>↓</kbd></button><button class="btn blue" type="button" data-do="keep">Keep <kbd>→</kbd></button></div>`;
   };
-  const sets = () => !v.groups.length ? nothing() : `<div class="row between"><span class="mute">Click a copy to keep that one instead.</span><button class="btn" type="button" data-do="allextras">Mark all extras</button></div><div>${v.groups.map((g) => {
-    const keep = g.items.find((i) => i.id === i.keeper) || g.items[0], clear = g.items.filter((i) => i.is_extra && i.safe_extra && !i.decision);
-    return `<section class="set"><div class="row between"><div class="wrap grow"><h2>${esc(label(keep))}</h2><span class="small mute">${esc(day(keep.taken))} · ${size(keep.size)} each</span></div><div class="row"><button class="btn plain" type="button" data-do="keepall" data-key="${g.key}">Keep all</button>${clear.length ? `<button class="btn red" type="button" data-do="extras" data-key="${g.key}">Mark ${some(clear.length, 'extra')}</button>` : ''}</div></div>
-    <div class="copies">${g.items.map((i) => { const k = i.id === keep.id, t = k ? 'Keep' : i.protected ? 'Protected' : i.decision === 'delete' ? 'Marked to delete' : i.decision === 'keep' ? 'Also kept' : i.safe_extra ? 'Extra' : 'Extra, with a part the kept copy lacks'; return `<button type="button" class="copy" data-do="choose" data-id="${i.id}" aria-pressed="${k}"><div class="pic ${k ? 'keep' : i.safe_extra ? 'del' : ''}">${img(i)}</div><b class="${k ? 'blue-t' : ''}">${t}</b><div class="wrap">${esc(drive(i.source).name)}</div><div class="wrap mute">${esc(i.dir.replaceAll('/', ' / '))}</div></button>`; }).join('')}</div></section>`;
+  const sets = () => !v.groups.length ? nothing() : `<div class="row between"><span class="mute">${ui.pile === 'sim' ? 'These look alike but are not identical. Click one to keep. Moving another needs approval, like a photo with no other copy.' : 'Click a copy to keep that one instead.'}</span>${ui.pile === 'sim' ? '' : '<button class="btn" type="button" data-do="allextras">Mark all extras</button>'}</div><div>${v.groups.map((g) => {
+    const keep = g.items.find((i) => i.id === i.keeper) || g.items[0], clear = g.items.filter((i) => i.is_extra && (ui.pile === 'sim' || i.safe_extra) && !i.decision);
+    const each = ui.pile === 'sim' ? `${keep.width || '?'} × ${keep.height || '?'}` : `${size(keep.size)} each`;
+    return `<section class="set"><div class="row between"><div class="wrap grow"><h2>${esc(label(keep))}</h2><span class="small mute">${esc(day(keep.taken))} · ${each}</span></div><div class="row"><button class="btn plain" type="button" data-do="keepall" data-key="${g.key}">Keep all</button>${clear.length ? `<button class="btn red" type="button" data-do="${ui.pile === 'sim' ? 'others' : 'extras'}" data-key="${g.key}">Mark ${some(clear.length, ui.pile === 'sim' ? 'other' : 'extra')}</button>` : ''}</div></div>
+    <div class="copies">${g.items.map((i) => { const k = i.id === keep.id, t = k ? 'Keep' : i.protected ? 'Protected' : i.decision === 'delete' ? 'Marked to delete' : i.decision === 'keep' ? 'Also kept' : ui.pile === 'sim' ? `Looks alike · ${i.width || '?'} × ${i.height || '?'}` : i.safe_extra ? 'Extra' : 'Extra, with a part the kept copy lacks'; return `<button type="button" class="copy" data-do="choose" data-id="${i.id}" aria-pressed="${k}"><div class="pic ${k ? 'keep' : i.is_extra ? 'del' : ''}">${img(i)}</div><b class="${k ? 'blue-t' : ''}">${t}</b><div class="wrap">${esc(drive(i.source).name)}</div><div class="wrap mute">${esc(i.dir.replaceAll('/', ' / '))}</div></button>`; }).join('')}</div></section>`;
   }).join('')}</div>${v.groups.length < v.total ? `<button class="btn" type="button" data-do="more">Show more</button>` : ''}`;
   const folders = () => {
     const list = state.folders.filter((f) => !ui.only.length || ui.only.includes(f.source));
@@ -270,7 +271,7 @@ function main() {
     const used = Object.values(ui.filter).filter(Boolean).length;
     return `${ui.mode === 'one' ? '' : driveStrip()}<div class="row between" style="gap:12px 24px"><nav class="piles">${ui.mode === 'one' ? '<button class="btn" type="button" data-do="back">Back <kbd>Esc</kbd></button>' : ''}${PILES.map(([id, t]) => `<button type="button" class="pile ${ui.pile === id ? 'on' : ''}" aria-pressed="${ui.pile === id}" data-do="pile" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></button>`).join('')}</nav>
     <div class="row">${ui.mode === 'folders' ? '' : `<select data-change="sort" aria-label="Sort">${opts([['big', 'Biggest first'], ['new', 'Newest first'], ['old', 'Oldest first']], ui.sort)}</select><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button>`}<span class="seg">${MODES[ui.pile].map(([m, t]) => `<button class="btn ${ui.mode === m ? 'on' : ''}" type="button" data-do="mode" data-mode="${m}">${t}</button>`).join('')}</span></div></div>
-    ${ui.mode === 'folders' ? '' : filters()}${{ one, folders, map }[ui.mode]?.() ?? (ui.pile === 'dup' ? sets() : grid())}`;
+    ${ui.mode === 'folders' ? '' : filters()}${{ one, folders, map }[ui.mode]?.() ?? (ui.pile === 'dup' || ui.pile === 'sim' ? sets() : grid())}`;
   };
   const told = (d, c) => say(`${d === 'keep' ? 'Kept' : 'Marked'} ${n(c)}`);
   const decide = async (decision, body) => {
@@ -322,9 +323,10 @@ function main() {
     where() { v.near = v.current(); v.map = null; ui.mode = 'map'; return clean(); },
     none() { v.sel.clear(); v.all = false; paint(); }, all() { v.all = true; paint(); },
     month(el) { v.items.filter((i) => (i.taken || '').startsWith(el.dataset.m)).forEach((i) => v.sel.add(i.id)); paint(); },
-    choose: async (el) => { await call('keeper', { id: idOf(el) }); await refresh(); },
+    choose: async (el) => { await call('keeper', { id: idOf(el), similar: ui.pile === 'sim' }); await refresh(); },
     keepall: async (el) => { const r = await call('keep-all', { key: el.dataset.key }); told('keep', r.changed); await refresh(); },
     extras: async (el) => marked(await call('mark-extras', { keys: [el.dataset.key] })),
+    others: async (el) => marked(await call('mark-similar', { key: el.dataset.key })),
     allextras: async () => marked(await call('decide', { pile: 'dup', filter: { ...filter(), safe: true }, decision: 'delete' })),
     markfolder: async (el) => marked(await call('mark-folder', { source: +el.dataset.source, dir: el.dataset.dir })),
     more: async () => { await v.load(true); paint(); },

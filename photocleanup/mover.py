@@ -159,6 +159,7 @@ class Mover:
                     self.db.con.execute("UPDATE trash SET status='restored' WHERE id=?", (t["id"],))
                     self.db.con.execute("UPDATE files SET state='ok' WHERE id=?", (t["file"],))
         library.regroup(self.db)
+        library.regroup_similar(self.db)
 
     # ---- marked files -> To Delete ----
 
@@ -188,6 +189,7 @@ class Mover:
                 job.held.append({"path": f"{sources[item['source']]['name']} / {item['rel']}", "why": why})
             job.n += 1
         library.regroup(self.db)
+        library.regroup_similar(self.db)
 
     def _verify(self, f, root, checked):
         """Read a file in full and make sure it is still what the scan saw."""
@@ -371,6 +373,7 @@ class Mover:
                 job.held.append({"path": f"{src['name']} / {t['rel']}", "why": str(e)})
             job.n += 1
         library.regroup(self.db)
+        library.regroup_similar(self.db)
 
     def empty(self, expected, allow_last):
         """Permanently delete what is in To Delete. Only ever called from an explicit confirmation."""
@@ -419,6 +422,7 @@ class Mover:
                 job.held.append({"path": f"{src['name']} / {t['rel']}", "why": str(e)})
             job.n += 1
         library.regroup(self.db)
+        library.regroup_similar(self.db)
 
     @staticmethod
     def _tidy(root, trash_rel):
