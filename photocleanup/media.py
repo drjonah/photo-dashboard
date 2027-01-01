@@ -2,10 +2,12 @@
 Nothing here ever writes to a source file."""
 import hashlib
 import json
+import math
 import os
 import re
 import struct
 import subprocess
+import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +17,8 @@ VIDEO = {".mov", ".mp4", ".m4v"}
 SIDECAR = {".aae"}
 KNOWN = PHOTO | VIDEO | SIDECAR
 CHUNK = 64 * 1024
-META = 1  # raise when more details are read, so rescans fill them in for known files
+META = 2  # raise when more details are read, so rescans fill them in for known files
+SIMILAR = 10  # Hamming distance at which two 64-bit pHashes count as the same picture
 
 # Native iPhone and iPad screen sizes, short side first.
 SCREENS = {
@@ -135,10 +138,11 @@ def photo_info(path, ext):
     ex = _tiff(tiff) if tiff else {}
     tagged = "screenshot" in ex.get(0x9286, "").lower() or b"<exif:UserComment>" in b and b"Screenshot" in b
     screen = bool(w and h and tuple(sorted((w, h))) in SCREENS)
+    jpeg = ext in (".jpg", ".jpeg")
     shot = bool(SHOT_NAME.search(os.path.basename(path)) or tagged
-                or (screen and not ex.get(0x010F)
+                or (screen and not ex.get(0x010F) and not (jpeg and ex.get(0x0110))
                     and (ext == ".png" or not _exif_date(ex.get(0x9003)))
-                    and ext in (".png", ".heic")))
+                    and ext in (".png", ".heic", ".jpg", ".jpeg")))
     lat, lon = ex.get("lat"), ex.get("lon")
     if lat is not None and ex.get("ns") == "S":
         lat = -lat
@@ -194,6 +198,82 @@ def info(path, ext, mtime_ns):
         d = photo_info(path, ext)
     d["taken"] = d["taken"] or datetime.fromtimestamp(mtime_ns / 1e9).isoformat()[:19]
     return d
+
+
+# ---- perceptual hash ------------------------------------------------------
+# 64-bit pHash: shrink to 32×32 grey, keep the low 8×8 of the DCT, bits vs the median.
+# ffmpeg (and sips for HEIC) already decode every picture the dashboard can show.
+
+_N, _K = 32, 8
+_COS = [[math.cos(math.pi * k * (2 * i + 1) / (2 * _N))
+         for i in range(_N)] for k in range(_N)]
+
+
+def _dct(vec):
+    return [sum(vec[i] * _COS[k][i] for i in range(_N)) for k in range(_N)]
+
+
+def _ffmpeg_rgb(path):
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-vf", f"scale={_N}:{_N}:flags=area,format=rgb24",
+         "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, timeout=60)
+    return r.stdout if len(r.stdout) == _N * _N * 3 else None
+
+
+def _rgb32(path, ext):
+    """32×32 RGB pixels, or None if the picture can't be read. Never writes beside the photo."""
+    tmp = None
+    try:
+        pix = None if ext in (".heic", ".heif") else _ffmpeg_rgb(path)
+        if pix:
+            return pix
+        fd, tmp = tempfile.mkstemp(suffix=".jpg")
+        os.close(fd)
+        subprocess.run(["sips", "-s", "format", "jpeg", "-Z", "64", path, "--out", tmp],
+                       capture_output=True, timeout=60)
+        return _ffmpeg_rgb(tmp)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def phash(path, ext=None):
+    """pHash plus mean colour, or None. Same picture after resize or re-save stays close."""
+    rgb = _rgb32(path, (ext or os.path.splitext(path)[1]).lower())
+    if not rgb:
+        return None
+    pix = [(rgb[i] * 77 + rgb[i + 1] * 150 + rgb[i + 2] * 29) // 256 for i in range(0, len(rgb), 3)]
+    rows = [_dct(pix[y * _N:(y + 1) * _N]) for y in range(_N)]
+    cols = [_dct([rows[y][x] for y in range(_N)]) for x in range(_N)]
+    low = [cols[x][y] for y in range(_K) for x in range(_K)]
+    # The DC term sits at index 0; the median of the rest is the usual pHash threshold.
+    mid = sorted(low[1:])[len(low[1:]) // 2]
+    bits = 0
+    for v in low:
+        bits = (bits << 1) | (v > mid)
+    n = _N * _N
+    mean = "".join(f"{sum(rgb[c::3]) // n:02x}" for c in range(3))
+    return f"{bits:016x}{mean}"
+
+
+def hamming(a, b):
+    if not a or not b:
+        return 64
+    return (int(a[:16], 16) ^ int(b[:16], 16)).bit_count()
+
+
+def alike(a, b):
+    """True when two fingerprints are close in structure and colour."""
+    if hamming(a, b) > SIMILAR:
+        return False
+    if not a or not b or len(a) < 22 or len(b) < 22:
+        return True
+    return sum(abs(int(a[16 + i:18 + i], 16) - int(b[16 + i:18 + i], 16)) for i in (0, 2, 4)) <= 48
 
 
 # ---- thumbnails -----------------------------------------------------------

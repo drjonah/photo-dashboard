@@ -24,15 +24,18 @@ CREATE TABLE IF NOT EXISTS files(
   state TEXT NOT NULL DEFAULT 'ok', protected INTEGER NOT NULL DEFAULT 0, decision TEXT,
   copies INTEGER NOT NULL DEFAULT 1, is_extra INTEGER NOT NULL DEFAULT 0,
   safe_extra INTEGER NOT NULL DEFAULT 0, keeper INTEGER,
+  phash TEXT, similar INTEGER,
   UNIQUE(source, rel));
 CREATE INDEX IF NOT EXISTS f_full ON files(full);
 CREATE INDEX IF NOT EXISTS f_quick ON files(quick);
 CREATE INDEX IF NOT EXISTS f_parent ON files(parent);
 CREATE INDEX IF NOT EXISTS f_dir ON files(source, dir);
 CREATE INDEX IF NOT EXISTS f_pile ON files(state, decision, is_extra, shot);
+CREATE INDEX IF NOT EXISTS f_similar ON files(similar);
 CREATE TABLE IF NOT EXISTS rules(
   source INTEGER NOT NULL, dir TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY(source, dir));
 CREATE TABLE IF NOT EXISTS keepers(full TEXT PRIMARY KEY, file INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS similar_keepers(grp INTEGER PRIMARY KEY, file INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history(batch INTEGER NOT NULL, file INTEGER NOT NULL, prev TEXT);
 CREATE INDEX IF NOT EXISTS h_batch ON history(batch);
 CREATE TABLE IF NOT EXISTS trash(
@@ -60,9 +63,12 @@ class DB:
         self.con.executescript(SCHEMA)
         have = {r["name"] for r in self.con.execute("PRAGMA table_info(files)")}
         for col, kind in (("camera", "TEXT"), ("lat", "REAL"), ("lon", "REAL"),
-                          ("meta", "INTEGER NOT NULL DEFAULT 0")):
+                          ("meta", "INTEGER NOT NULL DEFAULT 0"),
+                          ("phash", "TEXT"), ("similar", "INTEGER")):
             if col not in have:
                 self.con.execute(f"ALTER TABLE files ADD COLUMN {col} {kind}")
+        self.con.execute("CREATE INDEX IF NOT EXISTS f_similar ON files(similar)")
+        self.con.execute("CREATE TABLE IF NOT EXISTS similar_keepers(grp INTEGER PRIMARY KEY, file INTEGER NOT NULL)")
         self.rev = 0  # bumped whenever the index or a decision changes
 
     def __enter__(self):

@@ -139,6 +139,7 @@ class App:
                 self.db.con.execute(f"DELETE FROM {t} WHERE source=?", (s["id"],))
             self.db.con.execute("DELETE FROM sources WHERE id=?", (s["id"],))
         library.regroup(self.db)
+        library.regroup_similar(self.db)
 
     def reorder(self, ids):
         with self.db:
@@ -209,7 +210,8 @@ class App:
         if path == "extent":
             return library.extent(self.db, q["pile"], f)
         if path == "groups":
-            return library.groups(self.db, f, q.get("sort"), num("offset", 0), num("limit", 20))
+            fn = library.similar_groups if q.get("pile") == "sim" else library.groups
+            return fn(self.db, f, q.get("sort"), num("offset", 0), num("limit", 20))
         if path == "folder":
             return library.folder_detail(self.db, num("source", 0), q.get("dir", ""), num("limit", 60))
         if path == "volumes":
@@ -234,11 +236,20 @@ class App:
                 raise ValueError("Wait for the current job to finish.")
             return {"changed": library.undo(self.db)}
         if path == "keeper":
+            if b.get("similar"):
+                return library.set_similar_keep(self.db, int(b["id"]))
             return library.set_keeper(self.db, int(b["id"]))
         if path == "mark-extras":
             return {"changed": library.mark_extras(self.db, b["keys"])}
+        if path == "mark-similar":
+            return {"changed": library.mark_similar_others(self.db, b["key"])}
         if path == "keep-all":
-            ids = [r["id"] for r in self.db.all(f"SELECT id FROM files WHERE {library.OPEN} AND full=?", (b["key"],))]
+            key = str(b["key"])
+            if key.startswith("s:"):
+                ids = [r["id"] for r in self.db.all(
+                    f"SELECT id FROM files WHERE {library.OPEN} AND is_extra=0 AND similar=?", (int(key[2:]),))]
+            else:
+                ids = [r["id"] for r in self.db.all(f"SELECT id FROM files WHERE {library.OPEN} AND full=?", (key,))]
             return {"changed": library.decide(self.db, ids, "keep")}
         if path == "mark-folder":
             return {"changed": library.mark_folder(self.db, int(b["source"]), b["dir"])}

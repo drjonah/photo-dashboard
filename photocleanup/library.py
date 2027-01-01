@@ -1,15 +1,20 @@
 """Everything about the index that isn't scanning or moving: grouping files into items,
-finding which copy to keep, the three piles, and keep/delete decisions."""
+finding which copy to keep, the piles, and keep/delete decisions."""
 import os
 import re
 from collections import Counter, defaultdict
 
-from . import drives
+from . import drives, media
 
 EDIT = re.compile(r"^(IMG_)E(\d+)$", re.I)
 LIVE_MAX_SECONDS = 6
 ITEM = "state='ok' AND parent IS NULL AND kind!='sidecar'"
-PILES = {"dup": "is_extra=1", "shot": "is_extra=0 AND shot=1", "rest": "is_extra=0 AND shot=0"}
+# A similar group is photos that look alike. Exact extras stay in Duplicates.
+ALIKE = ("similar IS NOT NULL AND similar IN (SELECT similar FROM files WHERE "
+         f"{ITEM} AND is_extra=0 AND similar IS NOT NULL GROUP BY similar HAVING COUNT(*)>1)")
+PILES = {"dup": "is_extra=1", "sim": f"is_extra=0 AND {ALIKE}",
+         "shot": f"is_extra=0 AND shot=1 AND NOT ({ALIKE})",
+         "rest": f"is_extra=0 AND shot=0 AND NOT ({ALIKE})"}
 OPEN = f"{ITEM} AND protected=0 AND decision IS NULL"
 SORTS = {"big": "item_size DESC, id", "new": "taken DESC, id DESC", "old": "taken, id"}
 
@@ -135,6 +140,37 @@ def _pick_keepers(db, members):
     db.con.executemany("UPDATE files SET copies=?, is_extra=?, safe_extra=?, keeper=? WHERE id=?", out)
 
 
+def regroup_similar(db):
+    """Group photos whose pHashes are close. Never marks them as exact copies."""
+    rows = [dict(r) for r in db.all(
+        f"SELECT id, phash FROM files WHERE {ITEM} AND kind='photo' AND phash IS NOT NULL")]
+    parent = {r["id"]: r["id"] for r in rows}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if media.alike(a["phash"], b["phash"]):
+                ra, rb = find(a["id"]), find(b["id"])
+                if ra != rb:
+                    parent[rb] = ra
+    groups = defaultdict(list)
+    for i in parent:
+        groups[find(i)].append(i)
+    with db:
+        db.con.execute(f"UPDATE files SET similar=NULL WHERE {ITEM}")
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            gid = min(members)
+            db.con.executemany("UPDATE files SET similar=? WHERE id=?", [(gid, i) for i in members])
+        db.rev += 1
+
+
 # ---- piles and filters ----------------------------------------------------
 
 def pile_sql(pile, f):
@@ -189,7 +225,8 @@ def counts(db, f):
 
 def public(r):
     keys = ("id", "source", "dir", "name", "kind", "taken", "width", "height", "duration", "live",
-            "edited", "shot", "camera", "lat", "lon", "copies", "is_extra", "safe_extra", "keeper", "decision", "protected")
+            "edited", "shot", "camera", "lat", "lon", "copies", "is_extra", "safe_extra", "keeper", "decision",
+            "protected", "similar")
     return {k: r[k] for k in keys} | {"size": r["item_size"]}
 
 
@@ -264,6 +301,47 @@ def group(db, full):
     return {"key": full, "items": [public(r) for r in rows]}
 
 
+def _similar_rank(m, chosen, position):
+    """Default keep: not marked, user's pick, largest picture, Live Photo, original."""
+    px = (m["width"] or 0) * (m["height"] or 0)
+    return (m["decision"] == "delete", m["id"] != chosen, -px, not m["live"], bool(m["edited"]),
+            position.get(m["source"], 999), len(m["rel"]), m["rel"])
+
+
+def similar_group(db, gid):
+    gid = int(gid)
+    rows = [dict(r) for r in db.all(
+        "SELECT f.* FROM files f JOIN sources s ON s.id=f.source WHERE f.state='ok' "
+        "AND f.parent IS NULL AND f.kind!='sidecar' AND f.is_extra=0 AND f.similar=? "
+        "ORDER BY s.position, f.rel", (gid,))]
+    if not rows:
+        return {"key": f"s:{gid}", "items": [], "similar": True}
+    position = {r["id"]: r["position"] for r in db.all("SELECT id, position FROM sources")}
+    pick = db.one("SELECT file FROM similar_keepers WHERE grp=?", (gid,))
+    chosen = pick["file"] if pick else None
+    keep = min(rows, key=lambda m: _similar_rank(m, chosen, position))
+    items = []
+    for r in sorted(rows, key=lambda m: (m["id"] != keep["id"], m["rel"])):
+        o = public(r)
+        o["keeper"] = keep["id"]
+        o["is_extra"] = r["id"] != keep["id"]
+        o["safe_extra"] = 0  # never an exact extra: moving still needs last-copy approval
+        items.append(o)
+    return {"key": f"s:{gid}", "items": items, "similar": True}
+
+
+def similar_groups(db, f, sort="big", offset=0, limit=20):
+    """Sets of photos that look alike but are not byte-identical."""
+    w, a = pile_sql("sim", f)
+    order = {"big": "MAX(item_size)*COUNT(*) DESC", "new": "MAX(taken) DESC", "old": "MIN(taken)"}[
+        sort if sort in SORTS else "big"]
+    keys = [r["similar"] for r in db.all(
+        f"SELECT similar FROM files WHERE {w} GROUP BY similar ORDER BY {order}, similar LIMIT ? OFFSET ?",
+        [*a, min(int(limit), 200), int(offset)])]
+    total = db.one(f"SELECT COUNT(DISTINCT similar) n FROM files WHERE {w}", a)["n"]
+    return {"total": total, "groups": [similar_group(db, k) for k in keys]}
+
+
 # ---- decisions ------------------------------------------------------------
 
 def decide(db, ids, decision, all_copies=False):
@@ -314,6 +392,25 @@ def set_keeper(db, file_id):
         db.con.execute("INSERT OR REPLACE INTO keepers VALUES(?,?)", (r["full"], file_id))
         db.con.execute("UPDATE files SET decision=NULL WHERE id=? AND decision='delete'", (file_id,))
         regroup(db, [r["full"]])
+
+
+def set_similar_keep(db, file_id):
+    with db:
+        r = db.one(f"SELECT * FROM files WHERE id=? AND {ITEM}", (file_id,))
+        if not r or not r["similar"] or r["is_extra"]:
+            raise ValueError("That photo is no longer in a similar group.")
+        db.con.execute("INSERT OR REPLACE INTO similar_keepers VALUES(?,?)", (r["similar"], file_id))
+        db.con.execute("UPDATE files SET decision=NULL WHERE id=? AND decision='delete'", (file_id,))
+        db.rev += 1
+
+
+def mark_similar_others(db, key):
+    """Mark the other pictures in a similar group. They still need last-copy approval to move."""
+    gid = int(str(key).removeprefix("s:"))
+    g = similar_group(db, gid)
+    keep = next((i["id"] for i in g["items"] if i["id"] == i["keeper"]), None)
+    ids = [i["id"] for i in g["items"] if i["id"] != keep and not i["decision"] and not i["protected"]]
+    return decide(db, ids, "delete")
 
 
 def mark_extras(db, keys):
