@@ -2,7 +2,7 @@
 
 A dashboard for clearing duplicates, screenshots and unwanted photos off any number of drives.
 It runs only on your Mac, and your photos are never uploaded. It makes no outside requests unless you turn on
-streets on the map.
+streets on the map, or you turn on natural-language search.
 
 ## Start it
 
@@ -10,6 +10,7 @@ streets on the map.
 - **Use your own photos:** double-click `start.command`, then add a drive or a folder.
 
 It needs Python 3 and ffmpeg (`brew install ffmpeg`), and nothing else. Close the Terminal window to stop it.
+Labels and text in photos also need the Swift compiler that comes with Xcode Command Line Tools (`xcode-select --install`).
 
 Before pointing it at a real drive, copy a few photos to a folder and add that folder.
 
@@ -34,8 +35,10 @@ Live Photo video. You can choose a different copy for any photo.
   list on the right jumps to a month. Capture date comes from the photo or video, or from the file date if
   there isn't one. Photos in the Similar pile still appear here, marked Similar, with the lookalikes listed
   in the viewer.
-- **Search** matches the file name, folder, camera, place (the location saved in the photo) and dates such as
-  `2024`, `june 2024` or `2023-07-04`. Filters still apply, including Similar.
+- **Search** matches the file name, folder, camera, place, city, country, dates such as
+  `2024`, `june 2024` or `2023-07-04`, what's in the picture, and text in the photo. Filters still apply, including Similar.
+  After a scan, the app reads labels and text with Apple Vision on this Mac, and turns GPS into place names from a
+  bundled city list. Nothing from your photos is sent anywhere.
 - **Unplugged drives** stay in the library. Thumbnails and details remain; each photo is marked unplugged.
   Open one and it asks you to plug the drive in to open the original. It becomes live when the drive is back.
 - **Viewer.** Click a photo in the library. ←/→ move, scroll or pinch to zoom, drag to pan, Esc closes.
@@ -45,6 +48,10 @@ Live Photo video. You can choose a different copy for any photo.
 - **Filters** narrow a pile by camera, place, type, size, date or folder.
 - **Map** shows photos and videos that saved a location. "Show streets" loads map pictures from OpenStreetMap,
   which can then see which areas you look at, but never your photos. It stays off until you turn it on.
+- **Natural-language search** is off until you turn it on. It then downloads a CLIP model and the packages
+  it needs, about 920 MB in total, so you can type things like "kid on a beach at sunset". That download is the only
+  extra network request, and it happens only after you confirm the size. The model and the photo fingerprints stay
+  on this Mac. The rest of the app still needs only Python 3 and ffmpeg.
 
 ## Safety rules
 
@@ -71,7 +78,12 @@ unplugged drives stay browsable.
 | `scanner.py` | Read-only scan of a drive |
 | `library.py` | Grouping, duplicates, similar photos, piles, decisions |
 | `browse.py` | Library timeline and item lookup |
-| `search.py` | One search over names, folders, cameras, places and dates |
+| `search.py` | One search over names, folders, cameras, places, dates, labels, text and city names |
 | `export.py` | Reveal in Finder and copy to the Desktop, never moving or overwriting |
 | `mover.py` | The only code that moves or deletes files |
 | `server.py`, `web/` | Local server and the dashboard |
+| `vision.py`, `native/vision.swift` | On-device labels and text, compiled with `swiftc` on first run |
+| `places.py`, `data/` | Offline city lookup from GeoNames |
+| `indexer.py` | Background labels, places and optional CLIP fingerprints |
+| `smartsearch.py` | One search across every source, with why each photo matched |
+| `clipsearch.py` | Optional local CLIP model, downloaded only when turned on |

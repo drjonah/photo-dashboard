@@ -4,6 +4,7 @@ import shutil
 import struct
 import subprocess
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from .db import DB
 
@@ -145,6 +146,22 @@ def build(root, home):
         "drawbox=x=80:y=420:w=1010:h=700:c=0x264653:t=fill,"
         "drawbox=x=80:y=1200:w=480:h=480:c=0xf4a261:t=fill", "-frames:v", 1, "-q:v", "4", jpg_shot)
     _stamp(jpg_shot, datetime(2023, 11, 5))
+    # Distinct subjects and readable text, so Vision, places and CLIP search can be tried.
+    demo = main_ / "Photos/Search"
+    demo.mkdir(parents=True)
+    media_dir = Path(__file__).parent / "sample_media"
+    tagged = [
+        ("boarding_pass.jpg", "BOARDING_PASS.JPG", "iPhone 13 Pro", datetime(2024, 5, 24, 8, 15), 32.7157, -117.1647),
+        ("beach_sunset_child.jpg", "BEACH_SUNSET.JPG", "iPhone 13 Pro", datetime(2023, 8, 12, 19, 40), 32.7157, -117.1611),
+        ("golden_dog.jpg", "GOLDEN_DOG.JPG", "iPhone 11", datetime(2022, 7, 4, 11, 0), 45.5231, -122.6765),
+        ("red_apple.jpg", "RED_APPLE.JPG", "iPhone 11", datetime(2022, 9, 18, 16, 20), 48.8606, 2.3376),
+    ]
+    for src_name, dest_name, camera, when, lat, lon in tagged:
+        src, dest = media_dir / src_name, demo / dest_name
+        shutil.copy2(src, dest)
+        b = dest.read_bytes()
+        dest.write_bytes(b[:2] + _exif(camera, when, lat, lon) + b[2:])
+        _stamp(dest, when)
     db = DB(home)
     for i, d in enumerate((main_, old)):
         db.run("INSERT INTO sources(name,volume,rel,position) VALUES(?,?,?,?)",
