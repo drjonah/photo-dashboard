@@ -26,6 +26,31 @@ function say(text, bad) { const s = $('#status'); s.textContent = text; s.classL
 const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { say(e.message, true); } };
 
 const filter = () => ({ ...ui.filter, sources: ui.only.length ? ui.only : null, q: ui.q || '' });
+const PAGE = 120;
+async function fetchPages(path, params, want, pageSize = PAGE) {
+  const items = [];
+  let total = 0;
+  while (items.length < want) {
+    const r = await call(path + '?' + query({ ...params, offset: items.length, limit: Math.min(pageSize, want - items.length) }));
+    total = r.total || 0;
+    const chunk = r.items || [];
+    items.push(...chunk);
+    if (!chunk.length || items.length >= total) break;
+  }
+  return { items, total };
+}
+async function fetchGroups(params, want) {
+  const groups = [];
+  let total = 0;
+  while (groups.length < want) {
+    const r = await call('groups?' + query({ ...params, offset: groups.length, limit: Math.min(20, want - groups.length) }));
+    total = r.total || 0;
+    const chunk = r.groups || [];
+    groups.push(...chunk);
+    if (!chunk.length || groups.length >= total) break;
+  }
+  return { groups, total };
+}
 const drive = (id) => state.drives.find((d) => d.id === id) || { name: 'Removed drive' };
 const path = (it) => `${drive(it.source).name}${it.dir ? ' / ' + it.dir.replaceAll('/', ' / ') : ''}`;
 const label = (it) => it.name + (it.live ? ' + video' : '') + (it.edited ? ' + edit' : '');
@@ -44,6 +69,7 @@ function driveStatus(d) {
   if (d.scan) return `${esc(d.scan.phase)}${d.scan.total ? ` ${n(d.scan.done)}${d.scan.phase === 'Looking for files' ? '' : ' of ' + n(d.scan.total)}` : ''} <button class="link up" type="button" data-do="pause">Pause</button>`;
   if (!d.connected) return 'Not plugged in';
   if (d.error) return `<span class="red-t">${esc(d.error)}</span>`;
+  if (d.unreadable) return `<span class="red-t">${some(d.unreadable, 'folder')} could not be read</span>`;
   if (d.scan_state === 'paused') return 'Paused <button class="link up" type="button" data-do="scan">Resume</button>';
   if (d.scan_state === 'new') return `<button class="link up" type="button" data-do="scan">Read photos</button> or <a class="b up" href="#/folders/${d.id}">choose folders first</a>`;
   if (!d.writable) return '<span class="red-t">Read-only on this Mac</span>';
@@ -63,6 +89,14 @@ function driveCard(d) {
 }
 const addPanel = () => !ui.adding ? '' : `<section class="panel">${ui.adding.map((v) => `<div class="row between"><span><b>${esc(v.name)}</b> <span class="small mute">${size(v.total - v.used)} free of ${size(v.total)}</span></span><button class="btn blue" type="button" data-do="addpath" data-path="${esc(v.path)}">Add</button></div>`).join('') || '<p>No new drives are plugged in.</p>'}<div class="row"><button class="btn" type="button" data-do="addpath" data-path="">Choose a folder instead</button><button class="btn plain" type="button" data-do="unadd">Cancel</button></div></section>`;
 const driveStrip = () => `<section style="display:flex;flex-direction:column;gap:10px"><div class="drives">${state.drives.map(driveCard).join('')}<button class="new" type="button" data-do="add">Add a drive</button></div>${addPanel()}${state.drives.length > 1 ? '<p class="small mute">Drag to reorder. When a photo is on more than one drive, the first drive keeps it.</p>' : ''}</section>`;
+const driveChips = () => !state?.drives.length ? '' : `<div class="chips">${state.drives.map((d) => `<button type="button" class="chip ${ui.only.includes(d.id) ? 'on' : ''}" data-do="only" data-id="${d.id}" aria-pressed="${ui.only.includes(d.id)}">${esc(d.name)}${d.connected ? '' : ' · unplugged'}</button>`).join('')}</div>`;
+const emptyState = (title, note, action = '') => `<div class="empty"><h2>${title}</h2>${note ? `<p>${note}</p>` : ''}${action}</div>`;
+const moreFoot = (shown, total) => shown < total ? `<div class="more-sentinel" data-more></div><button class="btn" type="button" data-do="more">Show more</button>` : '';
+const smartPanel = () => {
+  const idx = state.index || {}, clip = idx.clip || {};
+  return `<section class="panel"><div class="row between"><div><b>Finding photos</b><div class="small mute">${idx.running ? `${esc(idx.phase)} ${n(idx.done)} of ${n(idx.total)}` : idx.error ? `<span class="red-t">${esc(idx.error)}</span>` : 'Labels, text in photos and place names are read on this Mac after a scan.'}</div></div><div class="row">${idx.running ? '<button class="btn" type="button" data-do="indexpause">Pause</button>' : '<button class="btn" type="button" data-do="indexstart">Read photos</button>'}</div></div>
+    <div class="row between"><div><b>Natural-language search</b><div class="small mute">${clip.enabled ? `On. Model ${esc(clip.model || '')}${clip.backend ? ', ' + esc(clip.backend) : ''}.` : `Off. Turning it on downloads about ${esc(clip.download_label || '919 MB')} once. Photos never leave this Mac.`}</div></div>${clip.enabled ? '<button class="btn" type="button" data-do="clipoff">Turn off</button>' : ui.clipAsk ? `<div class="row"><button class="btn blue" type="button" data-do="clipon">Download ${esc(clip.download_label || '919 MB')} and turn on</button><button class="btn" type="button" data-do="clipcancel">Cancel</button></div>` : '<button class="btn" type="button" data-do="clipask">Turn on</button>'}</div></section>`;
+};
 const reorder = async (ids) => { state.drives.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); paint(); await call('drives/order', { ids }); await refresh(); };
 
 app.addEventListener('pointerdown', (e) => {
@@ -214,7 +248,7 @@ function main() {
       return;
     }
     if (ui.pile === 'dup' || ui.pile === 'sim') {
-      const g = await call('groups?' + query({ ...p, limit: more ? v.groups.length + 20 : Math.max(20, v.groups.length) })); v.groups = g.groups; v.total = g.total; v.items = g.groups.flatMap((x) => x.items); return;
+      const g = await fetchGroups(p, more ? v.groups.length + 20 : Math.max(20, v.groups.length)); v.groups = g.groups; v.total = g.total; v.items = g.groups.flatMap((x) => x.items); return;
     }
     if (ui.mode === 'map') {
       v.ext = await call('extent?' + query({ pile: ui.pile, filter: filter() }));
@@ -222,7 +256,7 @@ function main() {
       if (!v.map.el.clientWidth) { v.items = []; return; }
       await drawPins(); p.filter = now();
     }
-    const r = await call('items?' + query({ ...p, limit: more ? v.items.length + 120 : Math.max(120, v.items.length) }));
+    const r = await fetchPages('items', p, more ? v.items.length + 120 : Math.max(120, v.items.length));
     v.items = r.items; v.total = r.total;
     const here = new Set(v.items.map((i) => i.id)); v.sel = new Set([...v.sel].filter((i) => here.has(i)));
   };
@@ -236,9 +270,9 @@ function main() {
     <label>From<input type="date" data-change="set" name="from" value="${esc(f.from || '')}"></label><label>To<input type="date" data-change="set" name="to" value="${esc(f.to || '')}"></label>
     <label>Folder contains<input type="text" data-change="set" name="folder" value="${esc(f.folder || '')}"></label><button class="btn plain" type="button" data-do="clear">Clear</button></div></div>`; };
   const nothing = () => {
-    if (v.skipped.size && ui.mode === 'one') return `<div class="empty"><h2>Only skipped ones left</h2><button class="btn blue" type="button" data-do="unskip">Go through ${some(v.skipped.size, 'skipped item')}</button></div>`;
-    if (Object.values(ui.filter).some(Boolean) || ui.only.length) return '<div class="empty"><h2>Nothing matches</h2><button class="btn" type="button" data-do="clear">Clear filters</button></div>';
-    return `<div class="empty"><h2>${state.drives.some((d) => d.scan) ? 'Still reading your drives' : state.drives.some((d) => d.items) ? 'All done here' : 'No photos yet'}</h2></div>`;
+    if (v.skipped.size && ui.mode === 'one') return emptyState('Only skipped ones left', 'You can go through them again.', `<button class="btn blue" type="button" data-do="unskip">Go through ${some(v.skipped.size, 'skipped item')}</button>`);
+    if (Object.values(ui.filter).some(Boolean) || ui.only.length) return emptyState('Nothing matches', 'Try a wider filter or another drive.', '<button class="btn" type="button" data-do="clear">Clear filters</button>');
+    return emptyState(state.drives.some((d) => d.scan) ? 'Still reading your drives' : state.drives.some((d) => d.items) ? 'All done here' : 'No photos yet', state.drives.some((d) => d.scan) ? 'This pile fills in as the scan finishes.' : '');
   };
   const one = () => {
     const it = v.current(); if (!it) return nothing();
@@ -252,10 +286,10 @@ function main() {
     const each = ui.pile === 'sim' ? `${keep.width || '?'} × ${keep.height || '?'}` : `${size(keep.size)} each`;
     return `<section class="set"><div class="row between"><div class="wrap grow"><h2>${esc(label(keep))}</h2><span class="small mute">${esc(day(keep.taken))} · ${each}</span></div><div class="row"><button class="btn plain" type="button" data-do="keepall" data-key="${g.key}">Keep all</button>${clear.length ? `<button class="btn red" type="button" data-do="${ui.pile === 'sim' ? 'others' : 'extras'}" data-key="${g.key}">Mark ${some(clear.length, ui.pile === 'sim' ? 'other' : 'extra')}</button>` : ''}</div></div>
     <div class="copies">${g.items.map((i) => { const k = i.id === keep.id, t = k ? 'Keep' : i.protected ? 'Protected' : i.decision === 'delete' ? 'Marked to delete' : i.decision === 'keep' ? 'Also kept' : ui.pile === 'sim' ? `Looks alike · ${i.width || '?'} × ${i.height || '?'}` : i.safe_extra ? 'Extra' : 'Extra, with a part the kept copy lacks'; return `<button type="button" class="copy" data-do="choose" data-id="${i.id}" aria-pressed="${k}"><div class="pic ${k ? 'keep' : i.is_extra ? 'del' : ''}">${img(i)}</div><b class="${k ? 'blue-t' : ''}">${t}</b><div class="wrap">${esc(drive(i.source).name)}</div><div class="wrap mute">${esc(i.dir.replaceAll('/', ' / '))}</div></button>`; }).join('')}</div></section>`;
-  }).join('')}</div>${v.groups.length < v.total ? `<button class="btn" type="button" data-do="more">Show more</button>` : ''}`;
+  }).join('')}</div>${moreFoot(v.groups.length, v.total)}`;
   const folders = () => {
     const list = state.folders.filter((f) => !ui.only.length || ui.only.includes(f.source));
-    return list.length ? `<div>${list.map((f) => `<div class="folder"><div class="wrap"><h2>${esc(f.dir ? f.dir.split('/').pop() : 'Whole drive')}</h2><span class="small mute">${esc(path(f))}</span></div><div><div class="bar" title="${n(f.clear)} of ${n(f.total)}"><i style="width:${100 * f.clear / f.total}%;background:var(--c-dup)"></i></div><span class="small">${n(f.clear)} of ${n(f.total)} are also on ${esc(drive(f.keeper_source).name)} · ${size(f.bytes)}</span></div><div class="row"><a class="btn" href="#/match/${f.source}/${encodeURIComponent(f.dir)}">Compare</a><button class="btn red" type="button" data-do="markfolder" data-source="${f.source}" data-dir="${esc(f.dir)}">Mark ${n(f.clear)}</button></div></div>`).join('')}</div>` : '<div class="empty"><h2>No folders are mostly copies</h2></div>';
+    return list.length ? `<div>${list.map((f) => `<div class="folder"><div class="wrap"><h2>${esc(f.dir ? f.dir.split('/').pop() : 'Whole drive')}</h2><span class="small mute">${esc(path(f))}</span></div><div><div class="bar" title="${n(f.clear)} of ${n(f.total)}"><i style="width:${100 * f.clear / f.total}%;background:var(--c-dup)"></i></div><span class="small">${n(f.clear)} of ${n(f.total)} are also on ${esc(drive(f.keeper_source).name)} · ${size(f.bytes)}</span></div><div class="row"><a class="btn" href="#/match/${f.source}/${encodeURIComponent(f.dir)}">Compare</a><button class="btn red" type="button" data-do="markfolder" data-source="${f.source}" data-dir="${esc(f.dir)}">Mark ${n(f.clear)}</button></div></div>`).join('')}</div>` : emptyState('No folders are mostly copies', 'When a folder is mostly duplicates, it shows up here for a side-by-side compare.');
   };
   const grid = () => {
     if (!v.items.length) return ui.mode === 'map' ? '<div class="empty"><h2>No photos in this area</h2></div>' : nothing();
@@ -266,18 +300,17 @@ function main() {
       const m = (i.taken || '').slice(0, 7); let h = '';
       if (byDate && m !== last) { last = m; h = `<div class="month"><h2>${month(m)}</h2><button class="link small" type="button" data-do="month" data-m="${m}">Select</button></div>`; }
       return h + tile(i, v.all || v.sel.has(i.id));
-    }).join('')}</div></div>${v.items.length < v.total ? '<button class="btn" type="button" data-do="more">Show more</button>' : ''}`;
+    }).join('')}</div></div>${moreFoot(v.items.length, v.total)}`;
   };
-  const map = () => !v.ext?.n ? `<div class="empty"><h2>None of these photos have a location</h2></div>` : `<div id="mapslot"></div>${v.ext.total > v.ext.n ? `<p class="small mute">${some(v.ext.total - v.ext.n, 'item')} without a location ${v.ext.total - v.ext.n === 1 ? "isn't" : "aren't"} on the map.</p>` : ''}${grid()}`;
+  const map = () => !v.ext?.n ? emptyState('None of these photos have a location', 'The map only shows photos that saved a place.') : `<div id="mapslot"></div>${v.ext.total > v.ext.n ? `<p class="small mute">${some(v.ext.total - v.ext.n, 'item')} without a location ${v.ext.total - v.ext.n === 1 ? "isn't" : "aren't"} on the map.</p>` : ''}${grid()}`;
   v.html = () => {
-    if (!state.drives.length) return `<div class="empty" style="min-height:60vh;justify-content:center"><h1>Add a drive to start</h1><p>Reading a drive never changes anything on it.</p><button class="btn blue" type="button" data-do="add">Add a drive</button><div style="width:min(520px,100%);text-align:left">${addPanel()}</div></div>`;
+    if (!state.drives.length) return emptyState('Add a drive to start', 'Reading a drive never changes anything on it.', `<button class="btn blue" type="button" data-do="add">Add a drive</button><div style="width:min(520px,100%);text-align:left">${addPanel()}</div>`);
     const used = Object.values(ui.filter).filter(Boolean).length;
-    const idx = state.index || {}, clip = idx.clip || {};
-    const smart = ui.mode === 'one' ? '' : `<section class="panel"><div class="row between"><div><b>Finding photos</b><div class="small mute">${idx.running ? `${esc(idx.phase)} ${n(idx.done)} of ${n(idx.total)}` : idx.error ? esc(idx.error) : 'Labels, text in photos and place names are read on this Mac after a scan.'}</div></div><div class="row">${idx.running ? '<button class="btn" type="button" data-do="indexpause">Pause</button>' : '<button class="btn" type="button" data-do="indexstart">Read photos</button>'}</div></div>
-    <div class="row between"><div><b>Natural-language search</b><div class="small mute">${clip.enabled ? `On. Model ${esc(clip.model || '')}${clip.backend ? ', ' + esc(clip.backend) : ''}.` : `Off. Turning it on downloads about ${esc(clip.download_label || '919 MB')} once. Photos never leave this Mac.`}</div></div>${clip.enabled ? '<button class="btn" type="button" data-do="clipoff">Turn off</button>' : ui.clipAsk ? `<div class="row"><button class="btn blue" type="button" data-do="clipon">Download ${esc(clip.download_label || '919 MB')} and turn on</button><button class="btn" type="button" data-do="clipcancel">Cancel</button></div>` : '<button class="btn" type="button" data-do="clipask">Turn on</button>'}</div></section>`;
-    return `${ui.mode === 'one' ? '' : driveStrip()}${smart}<div class="row between" style="gap:12px 24px"><nav class="piles">${ui.mode === 'one' ? '<button class="btn" type="button" data-do="back">Back <kbd>Esc</kbd></button>' : ''}<a class="pile" href="#/library">Library <span>${n(state.library || 0)}</span></a>${PILES.map(([id, t]) => `<button type="button" class="pile ${ui.pile === id ? 'on' : ''}" aria-pressed="${ui.pile === id}" data-do="pile" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></button>`).join('')}</nav>
+    const body = { one, folders, map }[ui.mode]?.() ?? (ui.pile === 'dup' || ui.pile === 'sim' ? sets() : grid());
+    if (ui.mode === 'one') return `<div class="toolbar"><button class="btn" type="button" data-do="back">Back <kbd>Esc</kbd></button><span class="mute">${esc(PILES.find(([id]) => id === ui.pile)?.[1] || '')}</span></div>${body}`;
+    return `${driveChips()}<div class="toolbar"><span class="mute">${some(ui.pile === 'dup' || ui.pile === 'sim' ? v.total : v.total, ui.pile === 'dup' || ui.pile === 'sim' ? 'set' : 'item')}</span>
     <div class="row">${ui.mode === 'folders' ? '' : `<select data-change="sort" aria-label="Sort">${opts([['big', 'Biggest first'], ['new', 'Newest first'], ['old', 'Oldest first']], ui.sort)}</select><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button>`}<span class="seg">${MODES[ui.pile].map(([m, t]) => `<button class="btn ${ui.mode === m ? 'on' : ''}" type="button" data-do="mode" data-mode="${m}">${t}</button>`).join('')}</span></div></div>
-    ${ui.mode === 'folders' ? '' : filters()}${{ one, folders, map }[ui.mode]?.() ?? (ui.pile === 'dup' || ui.pile === 'sim' ? sets() : grid())}`;
+    ${ui.mode === 'folders' ? '' : filters()}${body}`;
   };
   const told = (d, c) => say(`${d === 'keep' ? 'Kept' : 'Marked'} ${n(c)}`);
   const decide = async (decision, body) => {
@@ -335,8 +368,8 @@ function main() {
     others: async (el) => marked(await call('mark-similar', { key: el.dataset.key })),
     allextras: async () => marked(await call('decide', { pile: 'dup', filter: { ...filter(), safe: true }, decision: 'delete' })),
     markfolder: async (el) => marked(await call('mark-folder', { source: +el.dataset.source, dir: el.dataset.dir })),
-    more: async () => { await v.load(true); paint(); },
-    pile(el) { ui.pile = el.dataset.pile; if (!MODES[ui.pile].some(([m]) => m === ui.mode)) ui.mode = 'grid'; v.map = null; return clean(); },
+    more: async () => { if (v.paging) return; v.paging = true; try { await v.load(true); paint(); } finally { v.paging = false; } },
+    pile(el) { ui.pile = el.dataset.pile; if (!MODES[ui.pile].some(([m]) => m === ui.mode)) ui.mode = 'grid'; v.map = null; location.hash = '#/clean/' + ui.pile; return clean(); },
     mode(el) {
       const to = el.dataset.mode; if (to === ui.mode) return;
       if (to === 'one') { enter(); v.sel.clear(); v.all = false; save(); return refresh(); }
@@ -373,7 +406,7 @@ function match(source, dir) {
   v.load = async () => { v.d = await call('folder?' + query({ source, dir, limit: v.limit })); };
   v.html = () => {
     const d = v.d, stay = d.total - d.clear, m = state.folders.find((f) => f.source === source && f.dir === dir), why = { only: 'Only here', kept: 'Stays', protected: 'Protected', copy: 'Identical' };
-    return `<div><a class="small b" href="#/">Back to folders</a></div><div class="row between"><div class="grow wrap"><h1>${esc(dir ? dir.split('/').pop() : drive(source).name)}</h1><p class="mute">${d.clear ? `${n(d.clear)} of ${n(d.total)} are saved elsewhere, ${size(d.bytes)}. ${stay ? `The other ${n(stay)} stay.` : ''}` : 'Nothing left to clear here.'}</p></div>${d.clear ? `<button class="btn red" type="button" data-do="mark">Mark ${some(d.clear, 'copy', 'copies')}</button>` : ''}</div>
+    return `<div><a class="small b" href="#/clean/dup">Back to folders</a></div><div class="row between"><div class="grow wrap"><h1>${esc(dir ? dir.split('/').pop() : drive(source).name)}</h1><p class="mute">${d.clear ? `${n(d.clear)} of ${n(d.total)} are saved elsewhere, ${size(d.bytes)}. ${stay ? `The other ${n(stay)} stay.` : ''}` : 'Nothing left to clear here.'}</p></div>${d.clear ? `<button class="btn red" type="button" data-do="mark">Mark ${some(d.clear, 'copy', 'copies')}</button>` : ''}</div>
     <div><div class="pair small b" style="border:0"><div style="flex:1">${esc(drive(source).name)}</div><span></span><div style="flex:1">${m ? esc(drive(m.keeper_source).name) : ''}</div></div>${d.pairs.map((p) => `<div class="pair"><div class="pic">${img(p.item)}</div><span class="${p.why === 'copy' ? 'mute' : 'blue-t'}">${why[p.why]}</span>${p.keeper ? `<div class="pic" title="${esc(path(p.keeper))}">${img(p.keeper)}</div>` : '<div class="none"></div>'}</div>`).join('')}</div>${d.pairs.length < d.total ? '<button class="btn" type="button" data-do="more">Show more</button>' : ''}`;
   };
   v.acts = { more: async () => { v.limit += 200; await v.load(); paint(); }, mark: async () => { const r = await call('mark-folder', { source, dir }); say(`Marked ${n(r.changed)}`); await refresh(); } };
@@ -386,7 +419,7 @@ function folders(sid, dir) {
   v.load = async () => { v.t = await call('tree?' + query({ source: sid, dir })); };
   v.html = () => {
     const d = drive(sid), link = (x) => `#/folders/${sid}/${encodeURIComponent(x)}`, parts = dir ? dir.split('/') : [];
-    return `<div data-id="${sid}" class="row between"><div class="grow wrap"><a class="small b" href="#/">Back</a><h1><a href="${link('')}" style="text-decoration:none">${esc(d.name)}</a>${parts.map((p, i) => ` / <a href="${link(parts.slice(0, i + 1).join('/'))}" style="text-decoration:none">${esc(p)}</a>`).join('')}</h1><p class="mute">Skipped folders are ignored. Photos in protected folders are compared, but can never be deleted.</p></div>${d.scan_state === 'new' && !d.scan ? '<button class="btn blue" type="button" data-do="scan">Read photos</button>' : `<span class="mute">${driveStatus(d)}</span>`}</div>
+    return `<div data-id="${sid}" class="row between"><div class="grow wrap"><a class="small b" href="#/drives">Back</a><h1><a href="${link('')}" style="text-decoration:none">${esc(d.name)}</a>${parts.map((p, i) => ` / <a href="${link(parts.slice(0, i + 1).join('/'))}" style="text-decoration:none">${esc(p)}</a>`).join('')}</h1><p class="mute">Skipped folders are ignored. Photos in protected folders are compared, but can never be deleted.</p></div>${d.scan_state === 'new' && !d.scan ? '<button class="btn blue" type="button" data-do="scan">Read photos</button>' : `<span class="mute">${driveStatus(d)}</span>`}</div>
     <div>${v.t.folders.map((f) => `<div class="line"><a class="grow wrap b" href="${link(f.dir)}">${esc(f.name)}</a><span class="small mute">${f.items ? some(f.items, 'item') : ''}</span>${f.inherited ? `<span class="small mute">Inside a ${f.inherited === 'skip' ? 'skipped' : 'protected'} folder</span>` : `<select data-change="rule" data-dir="${esc(f.dir)}" aria-label="What to do with ${esc(f.name)}">${opts([['', 'Include'], ['protect', 'Protect'], ['skip', 'Skip']], f.rule)}</select>`}</div>`).join('') || '<p class="mute">No folders in here.</p>'}</div>`;
   };
   v.acts = { async rule(el) { try { const r = await call('rule', { source: sid, dir: el.dataset.dir, rule: el.value || null }); say('Saved'); if (r.rescan) await call('scan', { id: sid }); } finally { await refresh(); } } };
@@ -402,12 +435,12 @@ function review() {
     const { r, t } = v, j = state.job, busy = j && !j.finished, on = { copy: true, last: v.last, last_shot: v.shots };
     v.ready = Object.keys(on).reduce((a, k) => a + (on[k] ? r[k].count : 0), 0); const bytes = Object.keys(on).reduce((a, k) => a + (on[k] ? r[k].bytes : 0), 0), gone = v.lastToo ? t.ready : t.ready - t.last;
     const job = !j ? '' : `<section class="panel"><div class="row between"><b>${esc(j.label)}${j.finished ? ': done' : ''}</b>${busy ? '<button class="btn" type="button" data-do="stop">Stop</button>' : `<span>${n(j.done - j.held_count)} files or items, ${size(j.bytes)}</span>`}</div>${busy ? `<div class="bar"><i style="width:${j.total ? 100 * j.done / j.total : 0}%;background:var(--ink)"></i></div>` : ''}${j.held_count ? `<p class="b">${n(j.held_count)} left alone</p>` : ''}${j.held.slice(0, 50).map((h) => `<div class="small wrap">${esc(h.path)}<br><span class="mute">${esc(h.why)}</span></div>`).join('')}</section>`;
-    return `<div class="row between"><div class="grow"><a class="small b" href="#/">Back</a><h1>To Delete</h1>${state.piles.marked.count ? `<p class="mute">Moving puts files in a To Delete folder on their own drive. You can still restore them.</p>` : ''}</div>${state.piles.marked.count ? `<button class="btn red" type="button" data-do="move" ${v.ready && !busy ? '' : 'disabled'}>Move ${some(v.ready, 'item')}, ${size(bytes)}</button>` : ''}</div>${job}
+    return `<div class="row between"><div class="grow">${state.piles.marked.count ? `<p class="mute">Moving puts files in a To Delete folder on their own drive. You can still restore them.</p>` : ''}</div>${state.piles.marked.count ? `<button class="btn red" type="button" data-do="move" ${v.ready && !busy ? '' : 'disabled'}>Move ${some(v.ready, 'item')}, ${size(bytes)}</button>` : ''}</div>${job}
     ${t.count ? `<section class="panel"><div class="row between"><div><b>${some(t.count, 'file')} moved, ${size(t.bytes)}</b>${t.waiting ? `<div class="small mute">${n(t.waiting)} on unplugged drives</div>` : ''}</div><div class="row"><button class="btn" type="button" data-do="restore" ${busy ? 'disabled' : ''}>Restore all</button>${v.sure ? '' : `<button class="btn red" type="button" data-do="sure" ${t.ready && !busy ? '' : 'disabled'}>Delete for good</button>`}</div></div>
     ${v.sure ? `<div class="group"><p><b>Permanently delete ${some(gone, 'file')}?</b> This can't be undone, and there is no cloud copy.</p>${t.last ? `<label class="check"><input type="checkbox" data-change="lasttoo" ${v.lastToo ? 'checked' : ''}><span>Include ${some(t.last, 'file')} with no other copy</span></label>` : ''}<div class="row"><button class="btn red" type="button" data-do="empty" ${gone ? '' : 'disabled'}>Yes, delete ${some(gone, 'file')}</button><button class="btn" type="button" data-do="unsure">Cancel</button></div></div>` : ''}
     <details><summary class="small b">Files</summary>${t.items.map((i) => `<div class="line small"><span class="wrap grow">${esc(drive(i.source).name)} / ${esc(i.rel)}${i.last ? ' <b class="red-t">No other copy</b>' : ''}</span><button class="link" type="button" data-do="restoreone" data-t="${i.id}">Restore</button></div>`).join('')}</details></section>` : ''}
     ${CLASSES.filter(([k]) => r[k].count).map(([k, title, note]) => `<section class="group"><div class="row between"><div>${k === 'last' || k === 'last_shot' ? `<label class="check"><input type="checkbox" data-change="${k}" ${on[k] ? 'checked' : ''}><h2>${title}, ${n(r[k].count)}</h2></label>` : `<h2>${title}, ${n(r[k].count)}</h2>`}<span class="small mute">${k === 'waiting' ? `Plug in ${r.need.map((i) => esc(drive(i).name)).join(' and ')}` : note}</span></div><button class="btn plain" type="button" data-do="unmark" data-k="${k}">Unmark all</button></div><div class="grid mini">${r[k].items.map((i) => tile(i, false, false)).join('')}</div>${r[k].count > r[k].items.length ? `<p class="small mute">Showing ${n(r[k].items.length)}.</p>` : ''}</section>`).join('')}
-    ${state.piles.marked.count ? '<p class="small mute">Click a photo to unmark it.</p>' : t.count || j ? '' : '<div class="empty"><h2>Nothing marked</h2></div>'}<p><a class="small b" href="#/log">History</a></p>`;
+    ${state.piles.marked.count ? '<p class="small mute">Click a photo to unmark it.</p>' : t.count || j ? '' : emptyState('Nothing marked', 'Mark extras from a cleanup pile, then come back here to move them.')}<p><a class="small b" href="#/log">History</a></p>`;
   };
   const go = (fn) => async (el) => { v.sure = false; await fn(el); await refresh(); };
   v.acts = {
@@ -425,14 +458,14 @@ function review() {
 function log() {
   const v = { rows: [] };
   v.load = async () => { v.rows = await call('log'); };
-  v.html = () => `<div><a class="small b" href="#/review">Back</a><h1>History</h1></div>${v.rows.length ? `<table><thead><tr><th>When</th><th>What</th><th>File</th><th class="num">Size</th></tr></thead><tbody>${v.rows.map((r) => `<tr><td>${esc(r.at.replace('T', ' ').slice(0, 16))}</td><td>${esc(r.action)}</td><td class="wrap">${esc(r.drive)} / ${esc(r.path)}</td><td class="num">${size(r.size)}</td></tr>`).join('')}</tbody></table>` : '<p class="mute">Nothing moved or deleted yet.</p>'}`;
+  v.html = () => `${v.rows.length ? `<table><thead><tr><th>When</th><th>What</th><th>File</th><th class="num">Size</th></tr></thead><tbody>${v.rows.map((r) => `<tr><td>${esc(r.at.replace('T', ' ').slice(0, 16))}</td><td>${esc(r.action)}</td><td class="wrap">${esc(r.drive)} / ${esc(r.path)}</td><td class="num">${size(r.size)}</td></tr>`).join('')}</tbody></table>` : emptyState('Nothing moved or deleted yet', 'Moves and permanent deletes show up here.')}`;
   return v;
 }
 
 // ---- library, search, viewer ----
 let looking = null, zoom = 1, panX = 0, panY = 0, dragPan = null;
 const libTile = (it, sel) => `<div class="hit"><div class="tile ${sel ? 'sel' : ''} ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button><button type="button" class="heart ${it.fav ? 'on' : ''}" data-do="fav" aria-pressed="${!!it.fav}" aria-label="${it.fav ? 'Remove from favorites' : 'Favorite'}">${it.fav ? '♥' : '♡'}</button><button type="button" class="pickbox" data-do="pick" aria-pressed="${!!sel}" aria-label="Select ${esc(it.name)}">${sel ? '✓' : ''}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>${it.why?.length ? `<div class="why">${it.why.map(esc).join(' · ')}</div>` : ''}</div>`;
-const libNav = (on) => `<nav class="libnav"><a href="#/library" class="${on === 'timeline' ? 'on' : ''}">Timeline</a><a href="#/library/events" class="${on === 'events' || on === 'event' ? 'on' : ''}">Events</a><a href="#/library/favorites" class="${on === 'favorites' ? 'on' : ''}">Favorites <span class="mute">${n(state.favorites || 0)}</span></a><a href="#/library/albums" class="${on === 'albums' || on === 'album' ? 'on' : ''}">Albums</a><a href="#/library/onthisday" class="${on === 'onthisday' ? 'on' : ''}">On this day</a></nav>`;
+const libNav = () => '';
 const range = (a, b) => { const x = day(a), y = day(b); return x === y ? x : `${x} – ${y}`; };
 const shortDay = (t) => t ? new Date(t.slice(0, 10) + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 const shortRange = (a, b) => { const x = shortDay(a), y = shortDay(b); return x === y ? x : `${x} – ${y}`; };
@@ -456,27 +489,24 @@ function libraryView() {
     <label>Folder contains<input type="text" data-change="set" name="folder" value="${esc(f.folder || '')}"></label><button class="btn plain" type="button" data-do="clear">Clear</button></div></div>`; };
   const dayName = (d) => d ? new Date(d + 'T12:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : 'No date';
   v.html = () => {
-    if (!state.drives.length) return `<div class="empty" style="min-height:60vh;justify-content:center"><h1>Add a drive to start</h1><p>Reading a drive never changes anything on it.</p><button class="btn blue" type="button" data-do="add">Add a drive</button></div>`;
+    if (!state.drives.length) return emptyState('Add a drive to start', 'Reading a drive never changes anything on it.', '<button class="btn blue" type="button" data-do="add">Add a drive</button>');
     const used = Object.values(ui.filter).filter(Boolean).length;
     const years = v.timeline.years || [];
-    const body = !years.length ? `<div class="empty"><h2>${ui.q || Object.values(ui.filter).some(Boolean) || ui.only.length ? 'Nothing matches' : 'No photos yet'}</h2></div>` : `<div class="lib"><div class="years">${years.map((y) => `<section class="year" id="year-${esc(y.year)}"><h1>${esc(y.year)} <span class="mute small">${n(y.count)}</span></h1>${y.months.map((m) => `<section class="monthblock" id="month-${esc(m.month)}"><h2>${month(m.month)}</h2>${m.days.map((d) => {
+    const body = !years.length ? emptyState(ui.q || Object.values(ui.filter).some(Boolean) || ui.only.length ? 'Nothing matches' : 'No photos yet', ui.q ? 'Try another word, date, or place.' : 'Scan a drive to fill the library.') : `<div class="lib"><div class="years">${years.map((y) => `<section class="year" id="year-${esc(y.year)}"><h1>${esc(y.year)} <span class="mute small">${n(y.count)}</span></h1>${y.months.map((m) => `<section class="monthblock" id="month-${esc(m.month)}"><h2>${month(m.month)}</h2>${m.days.map((d) => {
       const items = v.days[d.day];
-      const cols = Math.max(1, Math.floor((app.clientWidth - 220) / 156));
+      const cols = Math.max(1, Math.floor((app.clientWidth - 180) / 151));
       const rows = Math.ceil(d.count / cols);
-      return `<section class="dayblock" id="day-${esc(d.day)}" data-day="${esc(d.day)}"><h3>${esc(dayName(d.day))} · ${some(d.count, 'item')}</h3><div class="grid" style="min-height:${items ? '0' : rows * 156}px">${items ? items.map((it) => libTile(it, v.sel.has(it.id))).join('') : ''}</div></section>`;
+      const placeholders = items ? '' : Array.from({ length: Math.min(d.count, cols * 2) }, () => '<div class="tile skel"></div>').join('');
+      return `<section class="dayblock" id="day-${esc(d.day)}" data-day="${esc(d.day)}"><h3>${esc(dayName(d.day))} · ${some(d.count, 'item')}</h3><div class="grid" style="min-height:${items ? '0' : Math.min(rows, 2) * 151}px">${items ? items.map((it) => libTile(it, v.sel.has(it.id))).join('') : placeholders}</div></section>`;
     }).join('')}</section>`).join('')}</section>`).join('')}</div>
     <nav class="scrub" aria-label="Jump to a date">${years.map((y) => `<b>${esc(y.year)}</b>${y.months.map((m) => `<button type="button" data-do="jump" data-to="month-${esc(m.month)}">${month(m.month).replace(' ' + y.year, '')} <span class="mute">${n(m.count)}</span></button>`).join('')}`).join('')}</nav></div>`;
-    const idx = state.index || {}, clip = idx.clip || {};
-    const smart = `<section class="panel"><div class="row between"><div><b>Finding photos</b><div class="small mute">${idx.running ? `${esc(idx.phase)} ${n(idx.done)} of ${n(idx.total)}` : idx.error ? esc(idx.error) : 'Labels, text in photos and place names are read on this Mac after a scan.'}</div></div><div class="row">${idx.running ? '<button class="btn" type="button" data-do="indexpause">Pause</button>' : '<button class="btn" type="button" data-do="indexstart">Read photos</button>'}</div></div>
-    <div class="row between"><div><b>Natural-language search</b><div class="small mute">${clip.enabled ? `On. Model ${esc(clip.model || '')}${clip.backend ? ', ' + esc(clip.backend) : ''}.` : `Off. Turning it on downloads about ${esc(clip.download_label || '919 MB')} once. Photos never leave this Mac.`}</div></div>${clip.enabled ? '<button class="btn" type="button" data-do="clipoff">Turn off</button>' : ui.clipAsk ? `<div class="row"><button class="btn blue" type="button" data-do="clipon">Download ${esc(clip.download_label || '919 MB')} and turn on</button><button class="btn" type="button" data-do="clipcancel">Cancel</button></div>` : '<button class="btn" type="button" data-do="clipask">Turn on</button>'}</div></section>`;
-    return `${driveStrip()}${smart}<div class="row between"><nav class="piles"><a class="pile on" href="#/library">Library <span>${n(v.timeline.total)}</span></a>${PILES.map(([id, t]) => `<a class="pile" href="#/" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></a>`).join('')}</nav>
-    <div class="row"><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button></div></div>
-    ${libNav('timeline')}
-    ${filters()}${selBar(v)}${ui.q ? `<p class="mute">Results for “${esc(ui.q)}” · ${some(v.timeline.total, 'item')}</p>` : `<p class="mute">${some(v.timeline.total, 'item')}${ui.only.length === 1 ? ` on ${esc(drive(ui.only[0]).name)}` : ` across ${some(state.drives.length, 'drive')}`}</p>`}${body}`;
+    return `${driveChips()}<div class="toolbar"><span class="mute">${ui.q ? `Results for “${esc(ui.q)}” · ${some(v.timeline.total, 'item')}` : `${some(v.timeline.total, 'item')}${ui.only.length === 1 ? ` on ${esc(drive(ui.only[0]).name)}` : ` across ${some(state.drives.length, 'drive')}`}`}</span>
+    <button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button></div>
+    ${filters()}${selBar(v)}${body}`;
   };
   const fill = async (day) => {
     if (v.days[day]) return;
-    const r = await call('library?' + query({ filter: filter(), day, limit: 500 }));
+    const r = await fetchPages('library', { filter: filter(), day }, 1e9, 500);
     v.days[day] = r.items;
     const box = $(`#day-${CSS.escape(day)} .grid`);
     if (box) { box.style.minHeight = '0'; box.innerHTML = r.items.map((it) => libTile(it, v.sel.has(it.id))).join(''); }
@@ -497,7 +527,7 @@ function libraryView() {
     async addalbum(el) { if (el.value && v.sel.size) { await call('albums/add', { id: +el.value, ids: ids() }); v.sel.clear(); await refresh(); } },
     jump(el) {
       const node = document.getElementById(el.dataset.to);
-      if (node) scrollTo({ top: Math.max(0, node.getBoundingClientRect().top + scrollY - 88) });
+      if (node) scrollTo({ top: Math.max(0, node.getBoundingClientRect().top + scrollY - 108) });
     },
     filters() { ui.showFilters = !ui.showFilters; return refresh(); },
     set(el) { ui.filter[el.name] = el.value; return clean(); },
@@ -526,8 +556,8 @@ function eventsView() {
   const v = { trips: [], events: [] };
   v.load = async () => { const r = await call('events'); v.trips = r.trips; v.events = r.events; };
   v.html = () => {
-    const block = (title, list, kind) => `<section><h2>${title}</h2>${list.length ? `<div class="cards">${list.map((e) => card(`#/library/event/${e.id}`, e.cover, e.name, shortRange(e.start, e.end), e.count)).join('')}</div>` : `<p class="mute">No ${kind} yet. They appear after photos are grouped by time and place.</p>`}</section>`;
-    return `${driveStrip()}${libNav('events')}<h1>Events and trips</h1>${block('Trips', v.trips, 'trips')}${block('Events', v.events, 'events')}`;
+    const block = (title, list, kind) => `<section><h2>${title}</h2>${list.length ? `<div class="cards">${list.map((e) => card(`#/library/event/${e.id}`, e.cover, e.name, shortRange(e.start, e.end), e.count)).join('')}</div>` : emptyState(`No ${kind} yet`, 'They appear after photos are grouped by time and place.')}</section>`;
+    return `${block('Trips', v.trips, 'trips')}${block('Events', v.events, 'events')}`;
   };
   return v;
 }
@@ -544,7 +574,7 @@ function collectionView(kind, id) {
   v.load = async () => {
     if (kind === 'event') v.meta = await call('event?' + query({ id }));
     if (kind === 'album') v.albums = (await call('albums')).albums;
-    const r = await call('library?' + query({ filter: filt(), limit: 500 }));
+    const r = await fetchPages('library', { filter: filt() }, Math.max(PAGE, v.items.length || PAGE));
     v.items = r.items; v.total = r.total;
     v.sel = new Set([...v.sel].filter((i) => v.items.some((x) => x.id === i)));
   };
@@ -554,8 +584,8 @@ function collectionView(kind, id) {
     const sub = kind === 'event' && v.meta ? `${range(v.meta.start, v.meta.end)} · ${some(v.total, 'item')}` : some(v.total, 'item');
     const tools = kind === 'album' ? `<div class="row">${ui.renameAlbum === id ? `<input type="text" data-change="renamealbum" value="${esc(title)}" aria-label="Album name">` : `<button class="btn" type="button" data-do="renamealbumask">Rename</button>`}<button class="btn red" type="button" data-do="delalbum">Delete album</button></div>` : '';
     const extra = kind === 'album' ? `<button class="btn" type="button" data-do="unalbum">Remove from album</button>` : '';
-    const grid = v.items.length ? `<div class="grid">${v.items.map((it) => libTile(it, v.sel.has(it.id))).join('')}</div>` : `<div class="empty"><h2>Nothing here yet</h2></div>`;
-    return `${libNav(kind)}<div class="row between"><div><a class="small b" href="${kind === 'album' ? '#/library/albums' : kind === 'event' ? '#/library/events' : '#/library'}">Back</a><h1>${esc(title)}</h1><p class="mute">${esc(sub)}</p></div>${tools}</div>${selBar(v, extra)}${grid}`;
+    const grid = v.items.length ? `<div class="grid">${v.items.map((it) => libTile(it, v.sel.has(it.id))).join('')}</div>${moreFoot(v.items.length, v.total)}` : emptyState(kind === 'favorites' ? 'No favorites yet' : 'Nothing here yet', kind === 'favorites' ? 'Press F or the heart on a photo to favorite it.' : 'Photos in this collection will show up here.');
+    return `<div class="row between"><div><a class="small b" href="${kind === 'album' ? '#/library/albums' : kind === 'event' ? '#/library/events' : '#/library'}">Back</a><p class="mute">${esc(sub)}</p></div>${tools}</div>${selBar(v, extra)}${grid}`;
   };
   const ids = () => [...v.sel];
   v.acts = {
@@ -565,6 +595,7 @@ function collectionView(kind, id) {
     async fav(el) { await call('fav', { id: idOf(el), toggle: true }); await refresh(); },
     async favsel() { if (v.sel.size) { await call('fav', { ids: ids(), on: true }); v.sel.clear(); await refresh(); } },
     async addalbum(el) { if (el.value && v.sel.size) { await call('albums/add', { id: +el.value, ids: ids() }); v.sel.clear(); await refresh(); } },
+    async more() { const r = await fetchPages('library', { filter: filt() }, v.items.length + PAGE); v.items = r.items; v.total = r.total; paint(); },
     async unalbum() { if (v.sel.size) { await call('albums/remove', { id, ids: ids() }); v.sel.clear(); await refresh(); } },
     renamealbumask() { ui.renameAlbum = id; paint(); const i = $('input[data-change=renamealbum]'); i?.focus(); i?.select(); },
     async renamealbum(el) { ui.renameAlbum = null; await call('albums/rename', { id, name: el.value }); await refresh(); },
@@ -580,9 +611,8 @@ function collectionView(kind, id) {
 function albumsView() {
   const v = { albums: [] };
   v.load = async () => { v.albums = (await call('albums')).albums; };
-  v.html = () => `${libNav('albums')}<div class="row between"><h1>Albums</h1></div>
-    <form class="row" data-album-create><input type="text" name="name" placeholder="New album name" aria-label="New album name" required><button class="btn blue" type="submit">Create album</button></form>
-    ${v.albums.length ? `<div class="cards">${v.albums.map((a) => card(`#/library/album/${a.id}`, a.cover, a.name, 'Album', a.count)).join('')}</div>` : '<p class="mute">No albums yet. Create one, then add photos from the library.</p>'}`;
+  v.html = () => `<form class="row" data-album-create><input type="text" name="name" placeholder="New album name" aria-label="New album name" required><button class="btn blue" type="submit">Create album</button></form>
+    ${v.albums.length ? `<div class="cards">${v.albums.map((a) => card(`#/library/album/${a.id}`, a.cover, a.name, 'Album', a.count)).join('')}</div>` : emptyState('No albums yet', 'Create one, then add photos from the library.')}`;
   return v;
 }
 
@@ -591,8 +621,8 @@ function onThisDayView() {
   v.load = async () => { v.data = await call('onthisday?' + query({ filter: { ...filter(), q: '' } })); };
   v.html = () => {
     const years = v.data.years || [];
-    const body = !years.length ? `<div class="empty"><h2>No photos from this day in past years</h2></div>` : years.map((y) => `<section class="year"><h1>${esc(y.year)} <span class="mute small">${n(y.count)}</span></h1><div class="grid">${y.items.map((it) => libTile(it, v.sel.has(it.id))).join('')}</div></section>`).join('');
-    return `${libNav('onthisday')}<h1>On this day</h1><p class="mute">${esc(day(v.data.today))} in past years · ${some(v.data.total, 'item')}</p>${selBar(v)}${body}`;
+    const body = !years.length ? emptyState('No photos from this day in past years', 'When this date comes around, earlier years show up here.') : years.map((y) => `<section class="year"><h1>${esc(y.year)} <span class="mute small">${n(y.count)}</span></h1><div class="grid">${y.items.map((it) => libTile(it, v.sel.has(it.id))).join('')}</div></section>`).join('');
+    return `<p class="mute">${esc(day(v.data.today))} in past years · ${some(v.data.total, 'item')}</p>${selBar(v)}${body}`;
   };
   const ids = () => [...v.sel];
   v.acts = {
@@ -620,7 +650,7 @@ function drawViewer() {
   const media = it.kind === 'video' && live ? `<video src="/media/${it.id}" poster="/preview/${it.id}" controls autoplay playsinline></video>`
     : `<img src="/${live && it.kind !== 'video' ? 'preview' : 'thumb'}/${it.id}" alt="${esc(it.name)}" draggable="false" style="transform:translate(${panX}px,${panY}px) scale(${zoom})">`;
   const facts = [['Date', day(it.taken)], ['Camera', it.camera || '—'], ['Size', size(it.size)], ['Dimensions', it.width ? `${it.width} × ${it.height}` : '—'], ['Drive', it.drive], ['Path', it.path || it.rel]];
-  const alike = (it.alike_items || []).length ? `<div><div class="small mute">Looks like</div><p class="small mute">These look alike but are not identical. Moving one still needs last-copy approval.</p><div class="valike">${it.alike_items.map((o) => `<button type="button" class="alike ${o.id === it.id ? 'on' : ''}" data-v="alike" data-id="${o.id}" title="${esc(o.name)}">${img(o)}<span>${esc(o.name)}${o.keep ? ' · keep' : ''}</span></button>`).join('')}</div><a class="small" href="#/" data-v="pile">Open in Similar</a></div>` : '';
+  const alike = (it.alike_items || []).length ? `<div><div class="small mute">Looks like</div><p class="small mute">These look alike but are not identical. Moving one still needs last-copy approval.</p><div class="valike">${it.alike_items.map((o) => `<button type="button" class="alike ${o.id === it.id ? 'on' : ''}" data-v="alike" data-id="${o.id}" title="${esc(o.name)}">${img(o)}<span>${esc(o.name)}${o.keep ? ' · keep' : ''}</span></button>`).join('')}</div><a class="small" href="#/clean/sim" data-v="pile">Open in Similar</a></div>` : '';
   const albums = (it.album_list || []).map((a) => `<a href="#/library/album/${a.id}" data-v="album">${esc(a.name)}</a>`).join(', ') || 'None';
   box.innerHTML = `<div class="vstage">${media}<div class="vbar"><button class="btn" type="button" data-v="close">Close <kbd>Esc</kbd></button><button class="btn" type="button" data-v="prev" ${it.prev ? '' : 'disabled'}>←</button><button class="btn" type="button" data-v="next" ${it.next ? '' : 'disabled'}>→</button><button class="btn" type="button" data-v="zin">+</button><button class="btn" type="button" data-v="zout">−</button><button class="btn" type="button" data-v="fav">${it.fav ? '♥ Favorited' : '♡ Favorite'} <kbd>F</kbd></button></div>${live ? '' : `<div class="vnote">${esc(it.offline_message || `Plug in ${it.drive} to open the original.`)}</div>`}</div>
   <aside class="vside"><h2>${esc(label(it))}</h2>${it.alike ? '<p class="small">Similar photo</p>' : ''}${facts.map(([k, val]) => `<div><div class="small mute">${k}</div><div class="wrap">${esc(val)}</div></div>`).join('')}
@@ -674,7 +704,7 @@ $('#viewer').addEventListener('click', guard(async (e) => {
   if (a === 'copy') { const r = await call('copy', { id: looking.id }); say(`Copied ${r.name} to the Desktop`); }
   if (a === 'share') return shareItem();
   if (a === 'alike' && b.dataset.id) return openViewer(+b.dataset.id);
-  if (a === 'pile') { ui.pile = 'sim'; ui.mode = 'grid'; closeViewer(); location.hash = '#/'; }
+  if (a === 'pile') { ui.pile = 'sim'; ui.mode = 'grid'; closeViewer(); location.hash = '#/clean/sim'; }
   if (a === 'fav') { await call('fav', { id: looking.id, toggle: true }); looking = await call('item?' + query({ id: looking.id, filter: lookFilter || filter() })); drawViewer(); await refresh(); }
   if (a === 'unalbum' && looking.album_list?.[0]) { await call('albums/remove', { id: looking.album_list[0].id, ids: [looking.id] }); looking = await call('item?' + query({ id: looking.id, filter: lookFilter || filter() })); drawViewer(); await refresh(); }
   if (a === 'album') closeViewer();
@@ -688,7 +718,7 @@ $('#viewer').addEventListener('change', guard(async (e) => {
 }));
 
 let qTimer;
-const applySearch = () => { ui.q = $('#q').value.trim(); if (ui.q && location.hash !== '#/library') location.hash = '#/library'; else refresh(); };
+const applySearch = () => { ui.q = $('#q').value.trim(); if (ui.q && location.hash !== '#/search') location.hash = '#/search'; else if (!ui.q && location.hash === '#/search') location.hash = '#/library'; else refresh(); };
 app.addEventListener('submit', guard(async (e) => {
   const form = e.target.closest('[data-album-create]');
   if (!form) return;
@@ -701,30 +731,140 @@ app.addEventListener('submit', guard(async (e) => {
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); applySearch(); });
 $('#q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(applySearch, 220); });
 
-// Clicking a cleanup pile from the library should land on that pile.
-app.addEventListener('click', (e) => {
-  const a = e.target.closest('a.pile[data-pile]');
-  if (a) ui.pile = a.dataset.pile;
-});
+function pageMeta() {
+  const hash = location.hash.replace(/^#\/?/, '');
+  const [name, a] = hash.split('/');
+  if (name === 'search') return ['search', ui.q ? `Search` : 'Search'];
+  if (name === 'library' && a === 'events') return ['events', 'Events'];
+  if (name === 'library' && a === 'event') return ['events', 'Event'];
+  if (name === 'library' && a === 'favorites') return ['favorites', 'Favorites'];
+  if (name === 'library' && a === 'albums') return ['albums', 'Albums'];
+  if (name === 'library' && a === 'album') return ['albums', 'Album'];
+  if (name === 'library' && a === 'onthisday') return ['onthisday', 'On this day'];
+  if (name === 'library' || name === '') return ['library', 'Library'];
+  if (name === 'clean' || name === '') return [ui.pile, PILES.find(([id]) => id === ui.pile)?.[1] || 'Clean'];
+  if (name === 'review') return ['review', 'To Delete'];
+  if (name === 'log') return ['log', 'History'];
+  if (name === 'drives' || name === 'folders') return ['drives', 'Drives'];
+  if (name === 'settings') return ['settings', 'Settings'];
+  if (name === 'match') return ['dup', 'Compare folders'];
+  return ['library', 'Library'];
+}
+function paintChrome() {
+  if (!state) return;
+  const [nav, title] = pageMeta();
+  $('#page-title').textContent = title;
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === nav));
+  const fav = $('#nav-fav'); if (fav) fav.textContent = state.favorites ? n(state.favorites) : '';
+  for (const id of ['dup', 'sim', 'shot', 'rest']) { const el = $('#nav-' + id); if (el) el.textContent = n(state.piles[id].count); }
+  const m = state.piles.marked, t = state.trash.count;
+  $('#trash').innerHTML = `To Delete${m.count ? ` <span class="count">${n(m.count)}</span>` : t ? ` <span class="count">${n(t)}</span>` : ''}`;
+  $('#undo').hidden = !state.can_undo;
+  const scanning = state.drives.find((d) => d.scan);
+  const idx = state.index;
+  const clipJob = state.clip_job && !state.clip_job.finished;
+  const bar = $('#progress'), fill = $('#progress i'), side = $('#side-progress');
+  let label = '', pct = 0, on = false;
+  if (scanning) { on = true; label = `${scanning.name}: ${scanning.scan.phase}${scanning.scan.total ? ` ${n(scanning.scan.done)} of ${n(scanning.scan.total)}` : ''}`; pct = scanning.scan.total ? 100 * scanning.scan.done / scanning.scan.total : 15; }
+  else if (idx?.running) { on = true; label = `${idx.phase}${idx.total ? ` ${n(idx.done)} of ${n(idx.total)}` : ''}`; pct = idx.total ? 100 * idx.done / idx.total : 15; }
+  else if (clipJob) { on = true; label = state.clip_job.phase; pct = 40; }
+  bar.hidden = !on; if (on) fill.style.width = Math.max(4, Math.min(100, pct)) + '%';
+  side.hidden = !on; side.textContent = label;
+  if (on && !$('#status').classList.contains('bad')) $('#status').textContent = label;
+  const problems = [];
+  for (const d of state.drives) {
+    if (d.error) problems.push(`${d.name}: ${d.error}`);
+    else if (d.unreadable) problems.push(`${d.name}: ${some(d.unreadable, 'folder')} could not be read`);
+    else if (!d.connected) problems.push(`${d.name} is unplugged. Thumbnails stay; plug it in to open originals.`);
+  }
+  if (idx?.error) problems.push(idx.error);
+  const banner = $('#banner');
+  if (problems.length) { banner.hidden = false; banner.className = problems.some((p) => /could not|error|wrong|fail/i.test(p)) || state.drives.some((d) => d.error || d.unreadable) ? '' : 'note'; banner.textContent = problems.join(' · '); }
+  else { banner.hidden = true; banner.textContent = ''; }
+}
+let moreIo = null;
+function watchMore() {
+  moreIo?.disconnect();
+  const tip = $('[data-more]', app);
+  if (!tip || !view?.acts?.more) return;
+  moreIo = new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) view.acts.more(); }, { rootMargin: '600px' });
+  moreIo.observe(tip);
+}
+
+function searchView() {
+  const v = { items: [], total: 0, sel: new Set() };
+  v.load = async () => {
+    if (!ui.q) { v.items = []; v.total = 0; return; }
+    const r = await fetchPages('library', { filter: filter() }, Math.max(PAGE, v.items.length || PAGE));
+    v.items = r.items; v.total = r.total;
+    v.sel = new Set([...v.sel].filter((i) => v.items.some((x) => x.id === i)));
+  };
+  v.html = () => {
+    if (!ui.q) return emptyState('Search your photos', 'Try a date, camera, place, filename, album:, or fav.', '');
+    if (!v.items.length) return emptyState('No photos match', `Nothing matched “${esc(ui.q)}”.`, '<button class="btn" type="button" data-do="clear">Clear search</button>');
+    return `<p class="mute">${some(v.total, 'item')} for “${esc(ui.q)}”</p>${selBar(v)}<div class="grid">${v.items.map((it) => libTile(it, v.sel.has(it.id))).join('')}</div>${moreFoot(v.items.length, v.total)}`;
+  };
+  const ids = () => [...v.sel];
+  v.acts = {
+    look(el) { return openViewer(idOf(el)); },
+    pick(el) { const id = idOf(el); v.sel.has(id) ? v.sel.delete(id) : v.sel.add(id); paint(); },
+    none() { v.sel.clear(); paint(); },
+    async fav(el) { await call('fav', { id: idOf(el), toggle: true }); await refresh(); },
+    async favsel() { if (v.sel.size) { await call('fav', { ids: ids(), on: true }); v.sel.clear(); await refresh(); } },
+    async addalbum(el) { if (el.value && v.sel.size) { await call('albums/add', { id: +el.value, ids: ids() }); v.sel.clear(); await refresh(); } },
+    async more() { const r = await fetchPages('library', { filter: filter() }, v.items.length + PAGE); v.items = r.items; v.total = r.total; paint(); },
+    clear() { ui.q = ''; $('#q').value = ''; location.hash = '#/library'; },
+  };
+  v.key = async (e) => {
+    if (e.key.toLowerCase() === 'f') { e.preventDefault(); if (v.sel.size) return v.acts.favsel(); }
+    if (e.key === 'Escape') { if (v.sel.size) { v.sel.clear(); return paint(); } ui.q = ''; $('#q').value = ''; location.hash = '#/library'; }
+  };
+  return v;
+}
+
+function drivesView() {
+  const v = {};
+  v.html = () => {
+    if (!state.drives.length) return emptyState('Add a drive to start', 'Reading a drive never changes anything on it.', `<button class="btn blue" type="button" data-do="add">Add a drive</button><div style="width:min(520px,100%);text-align:left">${addPanel()}</div>`);
+    return `${driveStrip()}<p class="page-lead">Scan never changes files. Unreadable folders are listed on the drive that could not open them.</p>`;
+  };
+  v.acts = {
+    only(el) { const id = idOf(el); ui.only = ui.only.includes(id) ? ui.only.filter((x) => x !== id) : [...ui.only, id]; location.hash = '#/library'; },
+    async indexpause() { await call('index/pause', {}); await refresh(); },
+    async indexstart() { await call('index/start', {}); await refresh(); },
+  };
+  return v;
+}
+
+function settingsView() {
+  const v = {};
+  v.html = () => `<div class="settings">${smartPanel()}<section class="panel"><b>Safety</b><p class="page-lead">Files move only after a full re-read of the kept copy. Last copies need a separate approval. Empty asks again. Protected folders cannot be marked or moved.</p></section></div>`;
+  v.acts = {
+    async indexpause() { await call('index/pause', {}); await refresh(); },
+    async indexstart() { await call('index/start', {}); await refresh(); },
+    clipask() { ui.clipAsk = true; paint(); },
+    clipcancel() { ui.clipAsk = false; paint(); },
+    async clipon() { ui.clipAsk = false; await call('clip/enable', {}); await refresh(); },
+    async clipoff() { await call('clip/disable', {}); await refresh(); },
+  };
+  return v;
+}
 
 // ---- routing and refresh ----
 function paint() {
   if (!state || !view || dragging) return;
+  const y = scrollY;
   const vid = $('.stage video', app), keep = vid && { src: vid.getAttribute('src'), t: vid.currentTime };
   const at = document.activeElement?.closest?.('#app [data-do]'), focus = at && [at.dataset.do, at.closest('[data-id]')?.dataset.id], open = !!$('.panel details[open]', app);
   app.innerHTML = view.html();
   const slot = $('#mapslot'); if (slot && view.map) { slot.replaceWith(view.map.el); view.map.draw(); }
   view.shown?.();
-  const lib = location.hash.startsWith('#/library');
-  $('#nav-lib')?.classList.toggle('on', lib); $('#nav-clean')?.classList.toggle('on', !lib && (location.hash === '' || location.hash === '#/' || location.hash === '#'));
+  watchMore();
+  paintChrome();
   const again = $('.stage video', app); if (again && keep && again.getAttribute('src') === keep.src) again.currentTime = keep.t;
   if (open && $('.panel details', app)) $('.panel details', app).open = true;
   if (focus) (focus[1] ? $(`[data-id="${focus[1]}"] [data-do="${focus[0]}"], [data-id="${focus[1]}"][data-do="${focus[0]}"]`, app) : $(`[data-do="${focus[0]}"]`, app))?.focus({ preventScroll: true });
-  const m = state.piles.marked, t = state.trash.count;
-  $('#trash').textContent = m.count ? `To Delete ${n(m.count)}` : t ? `To Delete (${n(t)} moved)` : 'To Delete'; $('#undo').hidden = !state.can_undo;
-  const idx = state.index;
-  if (idx?.running) $('#status').textContent = `${idx.phase}${idx.total ? ` ${n(idx.done)} of ${n(idx.total)}` : ''}`;
-  else if (state.clip_job && !state.clip_job.finished) $('#status').textContent = state.clip_job.phase;
+  scrollTo(0, y);
 }
 async function refresh() {
   const mine = ++loading, v = view, s = await call('state?' + query({ filter: filter() }));
@@ -743,11 +883,17 @@ async function refresh() {
 let shown = null;
 async function route() {
   shown = location.hash;
+  if (!location.hash || location.hash === '#' || location.hash === '#/') {
+    history.replaceState(null, '', '#/library');
+  }
   const [name, a, ...rest] = location.hash.replace(/^#\/?/, '').split('/'), b = decodeURIComponent(rest.join('/'));
   closeMenus();
   if (name === 'library' && a && ui.q) { ui.q = ''; $('#q').value = ''; }
+  if (name === 'clean' && a && MODES[a]) ui.pile = a;
+  if ((name === 'clean' || name === '') && ui.mode === 'one') ui.mode = 'grid';
   const libraryRoute = () => a === 'events' ? eventsView() : a === 'event' ? collectionView('event', +b || +rest[0]) : a === 'favorites' ? collectionView('favorites') : a === 'albums' ? albumsView() : a === 'album' ? collectionView('album', +b || +rest[0]) : a === 'onthisday' ? onThisDayView() : libraryView();
-  view = { match: () => match(+a, b), folders: () => folders(+a, b), review, log, library: libraryRoute }[name]?.() || main();
+  view = { match: () => match(+a, b), folders: () => folders(+a, b), review, log, library: libraryRoute, search: searchView, drives: drivesView, settings: settingsView, clean: main }[name]?.() || libraryView();
+  app.innerHTML = emptyState('Loading…', '');
   scrollTo(0, 0); await guard(refresh)();
 }
 addEventListener('hashchange', route);
@@ -760,7 +906,12 @@ setInterval(async () => {
     const s = await call('state?' + query({ filter: filter() })), seen = JSON.stringify([s.drives.map((d) => [d.connected, d.scan, d.scan_state, d.error]), s.job, s.trash, s.index, s.clip_job]);
     if (seen === lastSeen) return;
     const first = !lastSeen; lastSeen = seen;
-    if (!first && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) && !ui.menu) await refresh();
+    if (!first && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) && !ui.menu) {
+      const scanning = s.drives.some((d) => d.scan) || s.index?.running || (s.clip_job && !s.clip_job.finished);
+      const live = /^#\/(drives|clean|review|folders)/.test(location.hash);
+      if (scanning && state && !live) { state = { ...state, ...s, drives: s.drives, piles: s.piles, index: s.index, clip_job: s.clip_job, library: s.library }; paintChrome(); }
+      else await refresh();
+    }
   } catch { /* the app is closed or restarting */ }
 }, 1500);
 route();
