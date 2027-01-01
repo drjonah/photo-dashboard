@@ -4,7 +4,7 @@ import stat
 import threading
 from datetime import datetime
 
-from . import drives, library, media
+from . import albums, drives, events, library, media
 
 SKIP_DIRS = {"$recycle.bin", "system volume information", drives.TRASH.casefold()}
 SKIP_SUFFIX = (".photoslibrary", ".photolibrary", ".aplibrary", ".app")
@@ -64,6 +64,8 @@ class Scan(threading.Thread):
         library.regroup(self.db)
         self.fingerprint()
         library.regroup_similar(self.db)
+        albums.sync(self.db)
+        events.recompute(self.db)
 
     def walk(self, root):
         """List media files. Folders that can't be read are reported, not treated as empty."""

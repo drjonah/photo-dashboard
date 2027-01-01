@@ -7,7 +7,8 @@ import re
 from datetime import date, timedelta
 
 # Text columns. `place` still matches lat/lon; city, labels and OCR are columns on files.
-FIELDS = ("name", "dir", "camera", "place", "city", "region", "country", "labels", "ocr")
+# `albums` holds the names of user albums this photo is in.
+FIELDS = ("name", "dir", "camera", "place", "city", "region", "country", "labels", "ocr", "albums")
 
 MONTHS = {m: i for i, names in enumerate((
     ("january", "jan"), ("february", "feb"), ("march", "mar"), ("april", "apr"),
@@ -140,6 +141,16 @@ def parse(q, today=None):
     return {"dates": dates, "text": text}
 
 
+FAV_WORDS = {"fav", "favorite", "favorites", "favourite", "favourites"}
+
+
+def _album_name(token):
+    low = token.casefold()
+    if low.startswith("album:"):
+        return token[6:].strip()
+    return None
+
+
 def clause(q, today=None, fields=FIELDS, extra_ids=None):
     """SQL AND-fragment and args. Empty query matches everything.
 
@@ -155,6 +166,17 @@ def clause(q, today=None, fields=FIELDS, extra_ids=None):
     cols = [PLACE_SQL if f == "place" else f"ifnull({f},'')" for f in fields]
     text_where, text_args = [], []
     for token in parsed["text"]:
+        if token.casefold() in FAV_WORDS:
+            text_where.append("fav=1")
+            continue
+        album = _album_name(token)
+        if album is not None:
+            if album:
+                text_where.append("instr(lower(ifnull(albums,'')), lower(?))>0")
+                text_args.append(album)
+            else:
+                text_where.append("ifnull(albums,'')!=''")
+            continue
         bit = " OR ".join(f"instr(lower({c}), lower(?))>0" for c in cols)
         text_where.append(f"({bit})")
         text_args += [token] * len(cols)

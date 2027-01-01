@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS files(
   safe_extra INTEGER NOT NULL DEFAULT 0, keeper INTEGER,
   phash TEXT, similar INTEGER,
   city TEXT, region TEXT, country TEXT, labels TEXT, ocr TEXT,
+  fav INTEGER NOT NULL DEFAULT 0, albums TEXT NOT NULL DEFAULT '',
   UNIQUE(source, rel));
 CREATE INDEX IF NOT EXISTS f_full ON files(full);
 CREATE INDEX IF NOT EXISTS f_quick ON files(quick);
@@ -56,6 +57,21 @@ CREATE TABLE IF NOT EXISTS clip(
   file INTEGER PRIMARY KEY, quick TEXT, dim INTEGER NOT NULL, embedding BLOB NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS smart_fts USING fts5(
   name, camera, taken, place, labels, ocr, tokenize='porter unicode61');
+CREATE TABLE IF NOT EXISTS favorites(
+  hash TEXT PRIMARY KEY, quick TEXT NOT NULL, full TEXT, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS albums(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS album_items(
+  album INTEGER NOT NULL, hash TEXT NOT NULL, quick TEXT NOT NULL, full TEXT,
+  PRIMARY KEY(album, hash));
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+  start TEXT NOT NULL, end TEXT NOT NULL, place TEXT,
+  city TEXT, region TEXT, country TEXT, cover INTEGER,
+  count INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS event_items(
+  event INTEGER NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(event, file));
+CREATE INDEX IF NOT EXISTS e_kind ON events(kind, start);
 """
 
 
@@ -76,7 +92,9 @@ class DB:
                           ("meta", "INTEGER NOT NULL DEFAULT 0"),
                           ("phash", "TEXT"), ("similar", "INTEGER"),
                           ("city", "TEXT"), ("region", "TEXT"), ("country", "TEXT"),
-                          ("labels", "TEXT"), ("ocr", "TEXT")):
+                          ("labels", "TEXT"), ("ocr", "TEXT"),
+                          ("fav", "INTEGER NOT NULL DEFAULT 0"),
+                          ("albums", "TEXT NOT NULL DEFAULT ''")):
             if col not in have:
                 self.con.execute(f"ALTER TABLE files ADD COLUMN {col} {kind}")
         # Indexes and tables added after the first release. Safe on an index from either later version.
@@ -95,6 +113,21 @@ CREATE TABLE IF NOT EXISTS clip(
   file INTEGER PRIMARY KEY, quick TEXT, dim INTEGER NOT NULL, embedding BLOB NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS smart_fts USING fts5(
   name, camera, taken, place, labels, ocr, tokenize='porter unicode61');
+CREATE TABLE IF NOT EXISTS favorites(
+  hash TEXT PRIMARY KEY, quick TEXT NOT NULL, full TEXT, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS albums(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS album_items(
+  album INTEGER NOT NULL, hash TEXT NOT NULL, quick TEXT NOT NULL, full TEXT,
+  PRIMARY KEY(album, hash));
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+  start TEXT NOT NULL, end TEXT NOT NULL, place TEXT,
+  city TEXT, region TEXT, country TEXT, cover INTEGER,
+  count INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS event_items(
+  event INTEGER NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(event, file));
+CREATE INDEX IF NOT EXISTS e_kind ON events(kind, start);
 """)
         self.rev = 0  # bumped whenever the index or a decision changes
 

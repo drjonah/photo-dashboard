@@ -1,5 +1,7 @@
 """Library timeline, search results and one-item lookup. Reads the index only."""
-from . import drives, library, search
+from datetime import date
+
+from . import albums, drives, events, library, search
 
 # Capture date, falling back to the file's modified time (already stored in `taken` at scan).
 WHEN = "COALESCE(NULLIF(taken,''), strftime('%Y-%m-%dT%H:%M:%S', mtime/1000000000, 'unixepoch'))"
@@ -43,6 +45,23 @@ def where(f, db=None):
         west, south, east, north = (float(x) for x in f["box"])
         sql.append("lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?")
         args += [south, north, west, east]
+    if f.get("fav") in (True, "yes", "1", 1):
+        sql.append("fav=1")
+    if f.get("album"):
+        ids = albums.album_ids(db, f["album"]) if db is not None else []
+        sql.append(f"id IN ({','.join('?' * len(ids))})" if ids else "0")
+        args += ids
+    if f.get("event"):
+        ids = events.ids_for(db, f["event"]) if db is not None else []
+        sql.append(f"id IN ({','.join('?' * len(ids))})" if ids else "0")
+        args += ids
+    if f.get("onthisday"):
+        days = on_this_day_keys(f.get("today"))
+        bits = " OR ".join([f"(substr({DAY},6,2)=? AND substr({DAY},9,2)=? AND substr({DAY},1,4)<?)"] * len(days))
+        sql.append(f"({bits})")
+        year = str((f.get("today") or date.today().isoformat())[:4])
+        for month, day in days:
+            args += [f"{month:02d}", f"{day:02d}", year]
     q = (f.get("q") or "").strip()
     if q:
         extra_ids = None
@@ -58,12 +77,58 @@ def where(f, db=None):
     return " AND ".join(sql), args
 
 
+def leap(year):
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+def on_this_day_keys(today=None):
+    """Month/day pairs that count as 'this day'. Feb 29 photos also show on Feb 28 in a non-leap year."""
+    if isinstance(today, date):
+        d = today
+    elif today:
+        d = date.fromisoformat(str(today)[:10])
+    else:
+        d = date.today()
+    keys = [(d.month, d.day)]
+    if d.month == 2 and d.day == 28 and not leap(d.year):
+        keys.append((2, 29))
+    return keys
+
+
+def on_this_day(db, today=None, f=None):
+    """Photos from this calendar date in past years, grouped by year."""
+    today = today or date.today()
+    if not isinstance(today, date):
+        today = date.fromisoformat(str(today)[:10])
+    filt = dict(f or {})
+    filt["onthisday"] = True
+    filt["today"] = today.isoformat()
+    w, a = where(filt, db)
+    rows = db.all(f"SELECT * FROM files WHERE {w} ORDER BY {WHEN} DESC, id DESC", a)
+    online = online_ids(db)
+    names = {s["id"]: s["name"] for s in db.all("SELECT id, name FROM sources")}
+    years, index = [], {}
+    for r in rows:
+        y = (r["taken"] or "")[:4]
+        bucket = index.get(y)
+        if not bucket:
+            bucket = index[y] = {"year": y, "count": 0, "items": []}
+            years.append(bucket)
+        item = public(r, online)
+        item["drive"] = names.get(r["source"], "Removed drive")
+        bucket["items"].append(item)
+        bucket["count"] += 1
+    return {"today": today.isoformat(), "years": years, "total": sum(y["count"] for y in years)}
+
+
 def public(r, online):
     item = library.public(r)
     item["offline"] = r["source"] not in online
     item["rel"] = r["rel"]
     item["drive"] = None
     item["alike"] = bool(r["similar"] and not r["is_extra"])
+    item["fav"] = bool(r["fav"]) if "fav" in r.keys() else False
+    item["albums"] = r["albums"] if "albums" in r.keys() else ""
     return item
 
 
@@ -156,6 +221,8 @@ def item(db, fid, f=None):
     kids = db.all("SELECT id, name, kind, rel, size FROM files WHERE parent=? AND state='ok'", (r["id"],))
     out["parts"] = [dict(k) for k in kids]
     out["alike_items"] = alike_items(db, r, online)
+    out["fav"] = albums.is_fav(db, r)
+    out["album_list"] = albums.albums_for(db, r)
     return out
 
 

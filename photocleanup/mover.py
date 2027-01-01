@@ -15,7 +15,7 @@ import threading
 from collections import defaultdict
 from datetime import datetime
 
-from . import drives, library, media
+from . import albums, drives, events, library, media
 
 _libc = ctypes.CDLL(None, use_errno=True)
 
@@ -160,6 +160,8 @@ class Mover:
                     self.db.con.execute("UPDATE files SET state='ok' WHERE id=?", (t["file"],))
         library.regroup(self.db)
         library.regroup_similar(self.db)
+        albums.sync(self.db)
+        events.recompute(self.db)
 
     # ---- marked files -> To Delete ----
 
@@ -190,6 +192,8 @@ class Mover:
             job.n += 1
         library.regroup(self.db)
         library.regroup_similar(self.db)
+        albums.sync(self.db)
+        events.recompute(self.db)
 
     def _verify(self, f, root, checked):
         """Read a file in full and make sure it is still what the scan saw."""
@@ -374,6 +378,8 @@ class Mover:
             job.n += 1
         library.regroup(self.db)
         library.regroup_similar(self.db)
+        albums.sync(self.db)
+        events.recompute(self.db)
 
     def empty(self, expected, allow_last):
         """Permanently delete what is in To Delete. Only ever called from an explicit confirmation."""
@@ -423,6 +429,8 @@ class Mover:
             job.n += 1
         library.regroup(self.db)
         library.regroup_similar(self.db)
+        albums.sync(self.db)
+        events.recompute(self.db)
 
     @staticmethod
     def _tidy(root, trash_rel):

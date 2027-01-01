@@ -92,4 +92,17 @@ table { width:100%; border-collapse:collapse; font-size:15px } th,td { padding:1
 .pin { position:absolute; width:52px; height:52px; margin:-26px 0 0 -26px; padding:0; border:2px solid #fff; border-radius:10px; background:var(--ink); box-shadow:0 2px 8px rgba(17,18,22,.4); cursor:pointer; pointer-events:auto } .pin img { width:100%; height:100%; object-fit:cover; border-radius:8px } .pin b { position:absolute; right:-9px; top:-9px; min-width:22px; padding:0 6px; border-radius:11px; background:var(--ink); color:#fff; font-size:12px; line-height:22px }
 .zoom { position:absolute; right:12px; top:12px; display:flex; flex-direction:column; gap:6px } .zoom .btn { width:40px; padding:0; font-size:20px }
 .map .credit { position:absolute; right:0; bottom:0; background:rgba(255,255,255,.85); font-size:12px; padding:2px 8px } .map .streets { position:absolute; left:12px; bottom:12px; background:#fff; border-radius:10px; padding:12px 14px; max-width:400px; font-size:14px; display:flex; flex-direction:column; gap:8px; align-items:flex-start; cursor:default }
+.cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:14px }
+.card { display:flex; flex-direction:column; gap:8px; text-decoration:none; color:inherit; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#fff }
+.card:hover { border-color:var(--edge) }
+.card .pic { height:140px; background:var(--soft) } .card .pic img { width:100%; height:100%; object-fit:cover }
+.card .meta { padding:0 12px 12px; display:flex; flex-direction:column; gap:2px } .card .meta .small { overflow-wrap:anywhere }
+.vside select { width:100%; margin-top:4px }
+.heart { position:absolute; left:5px; bottom:5px; min-height:28px; padding:0 8px; border:0; border-radius:5px; background:rgba(17,18,22,.78); color:#fff; font-size:14px; cursor:pointer; opacity:0 }
+.tile:hover .heart,.heart:focus-visible,.heart.on { opacity:1 } .heart.on { color:#ff6b8a }
+.pickbox { position:absolute; right:5px; bottom:5px; width:22px; height:22px; border-radius:4px; border:0; background:rgba(255,255,255,.9); cursor:pointer }
+.tile.sel .pickbox { background:var(--blue); color:#fff }
+.libnav { display:flex; flex-wrap:wrap; gap:4px 18px }
+.libnav a { text-decoration:none; font-weight:600; color:var(--mute); padding:4px 0; border-bottom:3px solid transparent }
+.libnav a.on { color:var(--ink); border-color:var(--ink) }
 @media (max-width:760px) { #top,#app { padding-left:16px; padding-right:16px } #status { display:none } .folder { grid-template-columns:1fr } }

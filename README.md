@@ -43,6 +43,15 @@ Live Photo video. You can choose a different copy for any photo.
   Open one and it asks you to plug the drive in to open the original. It becomes live when the drive is back.
 - **Viewer.** Click a photo in the library. ←/→ move, scroll or pinch to zoom, drag to pan, Esc closes.
   Reveal in Finder, Copy to Desktop (a copy, never a move, and never overwriting) and Share are on the side.
+  Press F or the heart to favorite a photo.
+- **Events and trips.** Photos are grouped by time gaps and place. A trip is a run of photos away from
+  your most common home area. An event is a dense cluster in a short window. Names look like
+  "San Diego, Nov 2022". Unplugged drives still appear, using kept thumbnails.
+- **Favorites and albums.** Hearts and albums live only in the index. They follow a photo by content
+  hash, so a rescan or a move into To Delete and back keeps them. Search `fav` or `album:Name`, or type
+  the album name.
+- **On this day.** Photos from this calendar date in past years, grouped by year. On 28 February of a
+  non-leap year, 29 February photos from leap years are included.
 - **Drives** show free space and how much is photos, duplicates, screenshots and everything else.
 - **Folders**, under Duplicates, lists folders that are mostly copies and compares them side by side.
 - **Filters** narrow a pile by camera, place, type, size, date or folder.
@@ -77,7 +86,9 @@ unplugged drives stay browsable.
 | --- | --- |
 | `scanner.py` | Read-only scan of a drive |
 | `library.py` | Grouping, duplicates, similar photos, piles, decisions |
-| `browse.py` | Library timeline and item lookup |
+| `browse.py` | Library timeline, item lookup and On this day |
+| `events.py` | Trips and events from time gaps, home area and place |
+| `albums.py` | Favorites and albums, keyed by content hash |
 | `search.py` | One search over names, folders, cameras, places, dates, labels, text and city names |
 | `export.py` | Reveal in Finder and copy to the Desktop, never moving or overwriting |
 | `mover.py` | The only code that moves or deletes files |
