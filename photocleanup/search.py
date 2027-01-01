@@ -4,6 +4,7 @@ Later fields (content labels, OCR text, city names) plug in by adding a column
 to `files` and listing it in FIELDS. `clause()` is the only matcher the rest of
 the app calls."""
 import re
+import unicodedata
 from datetime import date, timedelta
 
 # Text columns. `place` still matches lat/lon; city, labels and OCR are columns on files.
@@ -177,9 +178,16 @@ def clause(q, today=None, fields=FIELDS, extra_ids=None):
             else:
                 text_where.append("ifnull(albums,'')!=''")
             continue
-        bit = " OR ".join(f"instr(lower({c}), lower(?))>0" for c in cols)
-        text_where.append(f"({bit})")
-        text_args += [token] * len(cols)
+        forms = []
+        for form in (token, unicodedata.normalize("NFC", token), unicodedata.normalize("NFD", token)):
+            if form not in forms:
+                forms.append(form)
+        bits = [f"instr(lower({c}), lower(?))>0" for c in cols for _ in forms]
+        bits.append("source IN (SELECT id FROM sources WHERE instr(lower(name), lower(?))>0)")
+        text_where.append(f"({' OR '.join(bits)})")
+        for _c in cols:
+            text_args += forms
+        text_args.append(token)
     ids = [int(i) for i in (extra_ids or [])]
     if text_where and ids:
         marks = ",".join("?" * len(ids))

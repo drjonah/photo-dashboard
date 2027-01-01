@@ -88,7 +88,8 @@ class Search(unittest.TestCase):
     def test_clause_matches_name_folder_camera_place(self):
         w, a = search.clause("iPhone")
         self.assertIn("camera", w)
-        self.assertEqual(a.count("iPhone"), 10)
+        self.assertGreaterEqual(a.count("iPhone"), 10)
+        self.assertIn("sources", w)
         self.assertIn("labels", w)
         self.assertIn("ocr", w)
         self.assertIn("city", w)

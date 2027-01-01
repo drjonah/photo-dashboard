@@ -29,6 +29,10 @@ class Scan(threading.Thread):
         if self.stop.is_set():
             raise Stopped
 
+    def _drive_gone(self, root):
+        if not drives.present(root):
+            raise RuntimeError("The drive was unplugged. Plug it in and scan again to carry on.")
+
     def _state(self, state):
         self.db.run("UPDATE sources SET scan_state=? WHERE id=?", (state, self.sid))
 
@@ -142,7 +146,7 @@ class Scan(threading.Thread):
                 i = media.info(path, ext, mtime)
             except Exception:
                 self.errors += 1
-                if not os.path.isdir(root):
+                if not drives.present(root):
                     flush()
                     raise RuntimeError("The drive was unplugged. Plug it in and scan again to carry on.")
                 continue
@@ -176,6 +180,7 @@ class Scan(threading.Thread):
                                 (i["camera"], i["lat"], i["lon"], i["shot"], i["width"], i["height"], i["taken"],
                                  media.META, r["id"]))
             except Exception:
+                self._drive_gone(root)
                 self.errors += 1
             self.n += 1
 
@@ -207,6 +212,7 @@ class Scan(threading.Thread):
                     self.db.run("UPDATE files SET full=? WHERE id=? AND size=? AND mtime=?",
                                 (full, r["id"], r["size"], r["mtime"]))
             except OSError:
+                self._drive_gone(roots.get(r["source"]))
                 self.errors += 1
             self.n += 1
 
@@ -229,6 +235,7 @@ class Scan(threading.Thread):
                         self.db.run("UPDATE files SET phash=? WHERE id=? AND size=? AND mtime=?",
                                     (digest, r["id"], r["size"], r["mtime"]))
             except OSError:
+                self._drive_gone(roots.get(r["source"]))
                 self.errors += 1
             self.n += 1
 

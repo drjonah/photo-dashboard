@@ -105,14 +105,18 @@ class App:
                              (s["id"],)):
             counts[r["dir"]] = r["n"]
         names = set()
+        unread_here = False
         if root:
             path = os.path.realpath(os.path.join(root, folder))
             base = os.path.realpath(root)
             if path != base and not path.startswith(base.rstrip("/") + "/"):
                 raise ValueError("That folder is outside the drive.")
-            with os.scandir(path) as it:
-                names = {e.name for e in it if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")
-                         and e.name != drives.TRASH}
+            try:
+                with os.scandir(path) as it:
+                    names = {e.name for e in it if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")
+                             and e.name != drives.TRASH}
+            except OSError:
+                unread_here = True
         prefix = folder + "/" if folder else ""
         known = {d for d in [*counts, *rules] if d.startswith(prefix) and d != folder and d}
         names |= {d[len(prefix):].split("/")[0] for d in known}
@@ -120,9 +124,16 @@ class App:
         for n in sorted(names, key=str.casefold):
             d = prefix + n
             up = [rules[a] for a in library._ancestors(os.path.dirname(d)) if a in rules]
+            unread = False
+            if root:
+                try:
+                    with os.scandir(os.path.join(root, d)):
+                        pass
+                except OSError:
+                    unread = True
             out.append({"name": n, "dir": d, "rule": rules.get(d), "inherited": up[0] if up else None,
-                        "items": sum(c for k, c in counts.items() if drives.inside(k, d))})
-        return {"dir": folder, "folders": out, "connected": bool(root)}
+                        "items": sum(c for k, c in counts.items() if drives.inside(k, d)), "unread": unread})
+        return {"dir": folder, "folders": out, "connected": bool(root), "unread": unread_here}
 
     # ---- changes ----
 
@@ -200,18 +211,31 @@ class App:
             time.sleep(0.2)
         self.indexer.start()
 
+    def watch_tick(self, here):
+        """One pass of the plug-in watcher. `here` is the set of drives seen last time."""
+        for s in self.sources():
+            if not drives.root(s):
+                here.discard(s["id"])
+            elif not self.mover.busy():
+                err = (self.scanner.last_error.get(s["id"]) or "").lower()
+                missed = (s["id"] in here and s["scan_state"] == "failed"
+                          and s["id"] not in self.scanner.jobs
+                          and ("unplugged" in err or "plugged in" in err))
+                if s["id"] not in here or missed:
+                    here.add(s["id"])
+                    self.scanner.last_error.pop(s["id"], None)
+                    # A scan that failed because the drive was unplugged must run again
+                    # when the drive comes back. Paused scans stay paused until Resume.
+                    if s["scan_state"] in ("done", "failed"):
+                        self.scan(s["id"])
+        return here
+
     def watch(self):
         """Look for new photos by itself: once when the app opens, and whenever a drive is plugged in."""
         here = set()
         while True:
             try:
-                for s in self.sources():
-                    if not drives.root(s):
-                        here.discard(s["id"])
-                    elif s["id"] not in here and not self.mover.busy():
-                        here.add(s["id"])
-                        if s["scan_state"] == "done":
-                            self.scan(s["id"])
+                self.watch_tick(here)
             except Exception:
                 traceback.print_exc()
             time.sleep(4)
