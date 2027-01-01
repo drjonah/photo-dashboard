@@ -1,0 +1,137 @@
+"""Made-up photos on two pretend drives, for trying the app without any risk."""
+import os
+import shutil
+import struct
+import subprocess
+from datetime import datetime, timedelta
+
+from .db import DB
+
+SCENES = [
+    "gradients=s=1600x1200:c0=0x{a}:c1=0x{b}:x0=0:y0=0:x1=0:y1=1200:seed={i}:d=1",
+    "mandelbrot=s=1600x1200:start_scale={z}:end_scale={z}:inner=convergence",
+    "gradients=s=1600x1200:type=radial:c0=0x{b}:c1=0x{a}:nb_colors=2:seed={i}:d=1",
+    "gradients=s=1600x1200:type=spiral:c0=0x{a}:c1=0x{b}:nb_colors=2:seed={i}:d=1",
+    "color=0x{a}:s=1600x1200,drawbox=x={x}:y=300:w=500:h=500:c=0x{b}:t=fill,drawbox=x=0:y=900:w=1600:h=300:c=white@0.5:t=fill",
+]
+COLORS = ["e76f51", "f4a261", "2a9d8f", "264653", "e9c46a", "3a86ff", "8338ec", "ff006e", "588157", "bc6c25"]
+
+
+def _ff(*args):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True)
+
+
+PLACES = [(45.5231, -122.6765), (37.8021, -122.4488), (35.6595, 139.7005), (48.8606, 2.3376), (45.3736, -121.6960)]
+PHONES = ["iPhone 11", "iPhone 13 Pro", None]
+
+
+def _exif(model, when, lat, lon):
+    """A small EXIF block with camera, date and position, as a phone would write."""
+    text = lambda s: s.encode() + b"\0"
+    def dms(v):
+        v = abs(v)
+        d, m = int(v), int(v * 60 % 60)
+        return struct.pack(">6I", d, 1, m, 1, round((v * 3600 % 60) * 1000), 1000)
+    def ifd(at, tags):
+        """Tags are (id, type, count, bytes). Returns the directory followed by its long values."""
+        head, tail, free = struct.pack(">H", len(tags)), b"", at + 2 + 12 * len(tags) + 4
+        for tag, typ, n, val in tags:
+            if len(val) <= 4:
+                head += struct.pack(">HHI", tag, typ, n) + val.ljust(4, b"\0")
+            else:
+                head += struct.pack(">HHII", tag, typ, n, free + len(tail))
+                tail += val + b"\0" * (len(val) % 2)
+        return head + b"\0\0\0\0" + tail
+    stamp = text(when.strftime("%Y:%m:%d %H:%M:%S"))
+    first = lambda sub, gps: ifd(8, [(0x010F, 2, 6, text("Apple")), (0x0110, 2, len(model) + 1, text(model)),
+                                     (0x8769, 4, 1, struct.pack(">I", sub)), (0x8825, 4, 1, struct.pack(">I", gps))])
+    sub_at = 8 + len(first(0, 0))
+    sub = ifd(sub_at, [(0x9003, 2, 20, stamp)])
+    gps_at = sub_at + len(sub)
+    gps = ifd(gps_at, [(1, 2, 2, b"N\0" if lat >= 0 else b"S\0"), (2, 5, 3, dms(lat)),
+                       (3, 2, 2, b"E\0" if lon >= 0 else b"W\0"), (4, 5, 3, dms(lon))])
+    body = b"Exif\0\0MM\0*\0\0\0\x08" + first(sub_at, gps_at) + sub + gps
+    return b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body
+
+
+def _tag(jpg, i, when):
+    """Give a made-up photo a camera and a place. Every third one has neither, like a saved picture."""
+    if PHONES[i % 3]:
+        lat, lon = PLACES[i // 6 % 5]
+        b = jpg.read_bytes()
+        jpg.write_bytes(b[:2] + _exif(PHONES[i % 3], when, lat + i % 7 * 0.004, lon + i % 5 * 0.006) + b[2:])
+
+
+def _stamp(path, when):
+    t = when.timestamp()
+    os.utime(path, (t, t))
+
+
+def build(root, home):
+    if (root / "ready").exists():
+        return
+    print("Making sample photos, about a minute...", flush=True)
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.rmtree(home, ignore_errors=True)
+    main_, old = root / "Main library", root / "Old Seagate"
+    photos, day = main_ / "Photos/2022/July", datetime(2022, 7, 1, 9)
+    photos.mkdir(parents=True)
+    made = []
+    for i in range(30):
+        a, b = COLORS[i % 10], COLORS[(i * 3 + 4) % 10]
+        src = SCENES[i % len(SCENES)].format(a=a, b=b, i=i + 1, x=100 + i * 30, z=round(3 / (i + 1), 3))
+        heic = i % 3 == 0
+        jpg = photos / f"IMG_{3300 + i}.JPG"
+        _ff("-f", "lavfi", "-i", src, "-frames:v", 1, "-q:v", 2 + i % 6, jpg)
+        _tag(jpg, i, day + timedelta(days=i, hours=i % 7))
+        out = jpg
+        if heic:
+            out = jpg.with_suffix(".HEIC")
+            subprocess.run(["sips", "-s", "format", "heic", str(jpg), "--out", str(out)],
+                           check=True, capture_output=True)
+            jpg.unlink()
+        _stamp(out, day + timedelta(days=i, hours=i % 7))
+        made.append(out)
+    for i in (0, 6, 12):  # Live Photos
+        mov = made[i].with_suffix(".MOV")
+        _ff("-f", "lavfi", "-i", f"testsrc2=s=960x720:d=2:r=15,hue=h={i * 30}", "-c:v", "libx264",
+            "-pix_fmt", "yuv420p", mov)
+        _stamp(mov, day + timedelta(days=i, hours=i % 7))
+    shots = main_ / "Photos/Screenshots"
+    shots.mkdir()
+    for i in range(10):
+        p = shots / f"IMG_{4100 + i}.PNG"
+        _ff("-f", "lavfi", "-i",
+            f"color=0x{COLORS[i]}:s=1170x2532,drawgrid=w=1170:h={180 + i * 20}:t=14:c=white@0.7,"
+            f"drawbox=x=60:y={200 + i * 90}:w=1050:h=420:c=white@0.85:t=fill", "-frames:v", 1, p)
+        _stamp(p, datetime(2023, 1 + i, 5))
+    clips = main_ / "Videos"
+    clips.mkdir()
+    for i, (secs, name) in enumerate([(14, "IMG_5001.MOV"), (9, "IMG_5002.MP4"), (12, "RPReplay_Final1690000000.MP4")]):
+        _ff("-f", "lavfi", "-i", f"testsrc2=s=1280x720:d={secs}:r=30,hue=h={i * 100}", "-c:v", "libx264",
+            "-pix_fmt", "yuv420p", "-b:v", "6M",
+            *([] if "RPR" in name else ["-metadata", f"location={PLACES[i][0]:+.4f}{PLACES[i][1]:+.4f}/"]), clips / name)
+        _stamp(clips / name, datetime(2023, 3, 10 + i))
+    backup = old / "iPhone Backup 2022/DCIM"  # mostly copies, plus photos found only here
+    backup.mkdir(parents=True)
+    for p in made[:22]:
+        shutil.copy2(p, backup)
+        if p.with_suffix(".MOV").exists():
+            shutil.copy2(p.with_suffix(".MOV"), backup)
+    for i in range(5):
+        p = backup / f"IMG_{3900 + i}.JPG"
+        _ff("-f", "lavfi", "-i", f"gradients=s=1600x1200:type=spiral:c0=0x{COLORS[i]}:c1=0x{COLORS[i + 4]}:seed={i + 90}:d=1",
+            "-frames:v", 1, "-q:v", 3, p)
+        _stamp(p, datetime(2022, 9, 1 + i))
+    misc = old / "phone dump"
+    misc.mkdir()
+    for p in made[2:5]:
+        shutil.copy2(p, misc / f"copy of {p.name}")
+    for p in sorted(shots.iterdir())[:4]:
+        shutil.copy2(p, misc)
+    db = DB(home)
+    for i, d in enumerate((main_, old)):
+        db.run("INSERT INTO sources(name,volume,rel,position) VALUES(?,?,?,?)",
+               (d.name, "internal", str(d.resolve()).lstrip("/"), i + 1))
+    db.con.close()
+    (root / "ready").touch()
