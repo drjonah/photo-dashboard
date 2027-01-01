@@ -162,6 +162,40 @@ def build(root, home):
         b = dest.read_bytes()
         dest.write_bytes(b[:2] + _exif(camera, when, lat, lon) + b[2:])
         _stamp(dest, when)
+    # Home photos, a San Diego trip, a short evening event, and On this day dates.
+    def shot(path, when, camera, lat, lon, color, label):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ff("-f", "lavfi", "-i",
+            f"color=0x{color}:s=1200x900,drawbox=x=80:y=80:w=400:h=240:c=white@0.7:t=fill",
+            "-frames:v", 1, "-q:v", 4, path)
+        b = path.read_bytes()
+        path.write_bytes(b[:2] + _exif(camera, when, lat, lon) + b[2:])
+        _stamp(path, when)
+        return path
+    home_dir = main_ / "Photos/Home"
+    portland = (45.5231, -122.6765)
+    for i in range(12):
+        shot(home_dir / f"HOME_{i:02d}.JPG", datetime(2021, 3, 2 + i, 10 + i % 5),
+             "iPhone 11", portland[0] + i * 0.002, portland[1] - i * 0.002, COLORS[i % 10], "home")
+    trip = main_ / "Photos/San Diego 2022"
+    sd = (32.7157, -117.1611)
+    trip_files = []
+    for d in range(3):
+        for h in range(4):
+            p = shot(trip / f"SD_{d}_{h}.JPG", datetime(2022, 11, 10 + d, 9 + h * 2),
+                     "iPhone 13 Pro", sd[0] + h * 0.003, sd[1] + d * 0.002, COLORS[(d + h) % 10], "sd")
+            trip_files.append(p)
+    shutil.copy2(trip_files[0], backup / "SD_from_backup.JPG")
+    party = main_ / "Photos/Party"
+    for i in range(8):
+        shot(party / f"PARTY_{i}.JPG", datetime(2022, 10, 8, 18, 5 + i * 8),
+             "iPhone 13 Pro", portland[0], portland[1], COLORS[(i + 3) % 10], "party")
+    memory = main_ / "Photos/On this day"
+    for year in (2022, 2023, 2024, 2025):
+        shot(memory / f"NYE_{year}.JPG", datetime(year, 12, 31, 21, 0),
+             "iPhone 11", portland[0], portland[1], COLORS[year % 10], "nye")
+    shot(memory / "LEAP_2024.JPG", datetime(2024, 2, 29, 12, 0),
+         "iPhone 11", portland[0], portland[1], "264653", "leap")
     db = DB(home)
     for i, d in enumerate((main_, old)):
         db.run("INSERT INTO sources(name,volume,rel,position) VALUES(?,?,?,?)",

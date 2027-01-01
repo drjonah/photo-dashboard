@@ -431,10 +431,14 @@ function log() {
 
 // ---- library, search, viewer ----
 let looking = null, zoom = 1, panX = 0, panY = 0, dragPan = null;
-const libTile = (it) => `<div class="hit"><div class="tile ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>${it.why?.length ? `<div class="why">${it.why.map(esc).join(' · ')}</div>` : ''}</div>`;
+const libTile = (it, sel) => `<div class="hit"><div class="tile ${sel ? 'sel' : ''} ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button><button type="button" class="heart ${it.fav ? 'on' : ''}" data-do="fav" aria-pressed="${!!it.fav}" aria-label="${it.fav ? 'Remove from favorites' : 'Favorite'}">${it.fav ? '♥' : '♡'}</button><button type="button" class="pickbox" data-do="pick" aria-pressed="${!!sel}" aria-label="Select ${esc(it.name)}">${sel ? '✓' : ''}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>${it.why?.length ? `<div class="why">${it.why.map(esc).join(' · ')}</div>` : ''}</div>`;
+const libNav = (on) => `<nav class="libnav"><a href="#/library" class="${on === 'timeline' ? 'on' : ''}">Timeline</a><a href="#/library/events" class="${on === 'events' || on === 'event' ? 'on' : ''}">Events</a><a href="#/library/favorites" class="${on === 'favorites' ? 'on' : ''}">Favorites <span class="mute">${n(state.favorites || 0)}</span></a><a href="#/library/albums" class="${on === 'albums' || on === 'album' ? 'on' : ''}">Albums</a><a href="#/library/onthisday" class="${on === 'onthisday' ? 'on' : ''}">On this day</a></nav>`;
+const range = (a, b) => { const x = day(a), y = day(b); return x === y ? x : `${x} – ${y}`; };
+const albumOpts = () => (state.albums || []).map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+const selBar = (v, extra = '') => v.sel.size ? `<div class="selbar row"><b>${n(v.sel.size)} selected</b><button class="btn" type="button" data-do="favsel">Favorite <kbd>F</kbd></button>${(state.albums || []).length ? `<select data-change="addalbum" aria-label="Add to album"><option value="">Add to album</option>${albumOpts()}</select>` : ''}${extra}<button class="btn plain" type="button" data-do="none">Clear</button></div>` : '';
 
 function libraryView() {
-  const v = { timeline: { years: [], total: 0 }, days: {}, cameras: [], io: null };
+  const v = { timeline: { years: [], total: 0 }, days: {}, cameras: [], io: null, sel: new Set() };
   v.load = async () => {
     v.timeline = await call('timeline?' + query({ filter: filter() }));
     v.days = {};
@@ -457,7 +461,7 @@ function libraryView() {
       const items = v.days[d.day];
       const cols = Math.max(1, Math.floor((app.clientWidth - 220) / 156));
       const rows = Math.ceil(d.count / cols);
-      return `<section class="dayblock" id="day-${esc(d.day)}" data-day="${esc(d.day)}"><h3>${esc(dayName(d.day))} · ${some(d.count, 'item')}</h3><div class="grid" style="min-height:${items ? '0' : rows * 156}px">${items ? items.map(libTile).join('') : ''}</div></section>`;
+      return `<section class="dayblock" id="day-${esc(d.day)}" data-day="${esc(d.day)}"><h3>${esc(dayName(d.day))} · ${some(d.count, 'item')}</h3><div class="grid" style="min-height:${items ? '0' : rows * 156}px">${items ? items.map((it) => libTile(it, v.sel.has(it.id))).join('') : ''}</div></section>`;
     }).join('')}</section>`).join('')}</section>`).join('')}</div>
     <nav class="scrub" aria-label="Jump to a date">${years.map((y) => `<b>${esc(y.year)}</b>${y.months.map((m) => `<button type="button" data-do="jump" data-to="month-${esc(m.month)}">${month(m.month).replace(' ' + y.year, '')} <span class="mute">${n(m.count)}</span></button>`).join('')}`).join('')}</nav></div>`;
     const idx = state.index || {}, clip = idx.clip || {};
@@ -465,14 +469,15 @@ function libraryView() {
     <div class="row between"><div><b>Natural-language search</b><div class="small mute">${clip.enabled ? `On. Model ${esc(clip.model || '')}${clip.backend ? ', ' + esc(clip.backend) : ''}.` : `Off. Turning it on downloads about ${esc(clip.download_label || '919 MB')} once. Photos never leave this Mac.`}</div></div>${clip.enabled ? '<button class="btn" type="button" data-do="clipoff">Turn off</button>' : ui.clipAsk ? `<div class="row"><button class="btn blue" type="button" data-do="clipon">Download ${esc(clip.download_label || '919 MB')} and turn on</button><button class="btn" type="button" data-do="clipcancel">Cancel</button></div>` : '<button class="btn" type="button" data-do="clipask">Turn on</button>'}</div></section>`;
     return `${driveStrip()}${smart}<div class="row between"><nav class="piles"><a class="pile on" href="#/library">Library <span>${n(v.timeline.total)}</span></a>${PILES.map(([id, t]) => `<a class="pile" href="#/" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></a>`).join('')}</nav>
     <div class="row"><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button></div></div>
-    ${filters()}${ui.q ? `<p class="mute">Results for “${esc(ui.q)}” · ${some(v.timeline.total, 'item')}</p>` : `<p class="mute">${some(v.timeline.total, 'item')}${ui.only.length === 1 ? ` on ${esc(drive(ui.only[0]).name)}` : ` across ${some(state.drives.length, 'drive')}`}</p>`}${body}`;
+    ${libNav('timeline')}
+    ${filters()}${selBar(v)}${ui.q ? `<p class="mute">Results for “${esc(ui.q)}” · ${some(v.timeline.total, 'item')}</p>` : `<p class="mute">${some(v.timeline.total, 'item')}${ui.only.length === 1 ? ` on ${esc(drive(ui.only[0]).name)}` : ` across ${some(state.drives.length, 'drive')}`}</p>`}${body}`;
   };
   const fill = async (day) => {
     if (v.days[day]) return;
     const r = await call('library?' + query({ filter: filter(), day, limit: 500 }));
     v.days[day] = r.items;
     const box = $(`#day-${CSS.escape(day)} .grid`);
-    if (box) { box.style.minHeight = '0'; box.innerHTML = r.items.map(libTile).join(''); }
+    if (box) { box.style.minHeight = '0'; box.innerHTML = r.items.map((it) => libTile(it, v.sel.has(it.id))).join(''); }
   };
   v.shown = () => {
     v.io?.disconnect();
@@ -480,8 +485,14 @@ function libraryView() {
     app.querySelectorAll('.dayblock').forEach((el) => v.io.observe(el));
   };
   const clean = async () => { v.days = {}; await refresh(); };
+  const ids = () => [...v.sel];
   v.acts = {
     look(el) { return openViewer(idOf(el)); },
+    pick(el) { const id = idOf(el); v.sel.has(id) ? v.sel.delete(id) : v.sel.add(id); paint(); },
+    none() { v.sel.clear(); paint(); },
+    async fav(el) { await call('fav', { id: idOf(el), toggle: true }); await refresh(); },
+    async favsel() { if (v.sel.size) { await call('fav', { ids: ids(), on: true }); v.sel.clear(); await refresh(); } },
+    async addalbum(el) { if (el.value && v.sel.size) { await call('albums/add', { id: +el.value, ids: ids() }); v.sel.clear(); await refresh(); } },
     jump(el) {
       const node = document.getElementById(el.dataset.to);
       if (node) scrollTo({ top: Math.max(0, node.getBoundingClientRect().top + scrollY - 88) });
@@ -497,15 +508,110 @@ function libraryView() {
     async clipon() { ui.clipAsk = false; await call('clip/enable', {}); await refresh(); },
     async clipoff() { await call('clip/disable', {}); await refresh(); },
   };
-  v.key = async (e) => { if (e.key === 'Escape' && (ui.q || Object.values(ui.filter).some(Boolean))) { ui.filter = {}; ui.q = ''; $('#q').value = ''; return clean(); } };
+  v.key = async (e) => {
+    if (e.key.toLowerCase() === 'f') { e.preventDefault(); if (v.sel.size) return v.acts.favsel(); }
+    if (e.key === 'Escape' && v.sel.size) { v.sel.clear(); return paint(); }
+    if (e.key === 'Escape' && (ui.q || Object.values(ui.filter).some(Boolean))) { ui.filter = {}; ui.q = ''; $('#q').value = ''; return clean(); }
+  };
   return v;
 }
 
-async function openViewer(id) {
-  looking = await call('item?' + query({ id, filter: filter() }));
+function card(href, cover, title, sub, count) {
+  return `<a class="card" href="${href}"><div class="pic">${cover ? `<img src="/thumb/${cover}" alt="">` : ''}</div><div class="meta"><b>${esc(title)}</b><span class="small mute">${esc(sub)}</span><span class="small">${some(count, 'item')}</span></div></a>`;
+}
+
+function eventsView() {
+  const v = { trips: [], events: [] };
+  v.load = async () => { const r = await call('events'); v.trips = r.trips; v.events = r.events; };
+  v.html = () => {
+    const block = (title, list, kind) => `<section><h2>${title}</h2>${list.length ? `<div class="cards">${list.map((e) => card(`#/library/event/${e.id}`, e.cover, e.name, range(e.start, e.end), e.count)).join('')}</div>` : `<p class="mute">No ${kind} yet. They appear after photos are grouped by time and place.</p>`}</section>`;
+    return `${driveStrip()}${libNav('events')}<h1>Events and trips</h1>${block('Trips', v.trips, 'trips')}${block('Events', v.events, 'events')}`;
+  };
+  return v;
+}
+
+function collectionView(kind, id) {
+  const v = { items: [], total: 0, sel: new Set(), meta: null, albums: [] };
+  const filt = () => {
+    const f = filter();
+    if (kind === 'favorites') f.fav = 'yes';
+    if (kind === 'album') f.album = id;
+    if (kind === 'event') f.event = id;
+    return f;
+  };
+  v.load = async () => {
+    if (kind === 'event') v.meta = await call('event?' + query({ id }));
+    if (kind === 'album') v.albums = (await call('albums')).albums;
+    const r = await call('library?' + query({ filter: filt(), limit: 500 }));
+    v.items = r.items; v.total = r.total;
+    v.sel = new Set([...v.sel].filter((i) => v.items.some((x) => x.id === i)));
+  };
+  v.html = () => {
+    const album = (v.albums || state.albums || []).find((a) => a.id === id);
+    const title = kind === 'favorites' ? 'Favorites' : kind === 'album' ? (album?.name || v.meta?.name || 'Album') : (v.meta?.name || 'Trip');
+    const sub = kind === 'event' && v.meta ? `${range(v.meta.start, v.meta.end)} · ${some(v.total, 'item')}` : some(v.total, 'item');
+    const tools = kind === 'album' ? `<div class="row">${ui.renameAlbum === id ? `<input type="text" data-change="renamealbum" value="${esc(title)}" aria-label="Album name">` : `<button class="btn" type="button" data-do="renamealbumask">Rename</button>`}<button class="btn red" type="button" data-do="delalbum">Delete album</button></div>` : '';
+    const extra = kind === 'album' ? `<button class="btn" type="button" data-do="unalbum">Remove from album</button>` : '';
+    const grid = v.items.length ? `<div class="grid">${v.items.map((it) => libTile(it, v.sel.has(it.id))).join('')}</div>` : `<div class="empty"><h2>Nothing here yet</h2></div>`;
+    return `${libNav(kind)}<div class="row between"><div><a class="small b" href="${kind === 'album' ? '#/library/albums' : kind === 'event' ? '#/library/events' : '#/library'}">Back</a><h1>${esc(title)}</h1><p class="mute">${esc(sub)}</p></div>${tools}</div>${selBar(v, extra)}${grid}`;
+  };
+  const ids = () => [...v.sel];
+  v.acts = {
+    look(el) { return openViewer(idOf(el), filt()); },
+    pick(el) { const i = idOf(el); v.sel.has(i) ? v.sel.delete(i) : v.sel.add(i); paint(); },
+    none() { v.sel.clear(); paint(); },
+    async fav(el) { await call('fav', { id: idOf(el), toggle: true }); await refresh(); },
+    async favsel() { if (v.sel.size) { await call('fav', { ids: ids(), on: true }); v.sel.clear(); await refresh(); } },
+    async addalbum(el) { if (el.value && v.sel.size) { await call('albums/add', { id: +el.value, ids: ids() }); v.sel.clear(); await refresh(); } },
+    async unalbum() { if (v.sel.size) { await call('albums/remove', { id, ids: ids() }); v.sel.clear(); await refresh(); } },
+    renamealbumask() { ui.renameAlbum = id; paint(); const i = $('input[data-change=renamealbum]'); i?.focus(); i?.select(); },
+    async renamealbum(el) { ui.renameAlbum = null; await call('albums/rename', { id, name: el.value }); await refresh(); },
+    async delalbum() { await call('albums/delete', { id }); location.hash = '#/library/albums'; },
+  };
+  v.key = async (e) => {
+    if (e.key.toLowerCase() === 'f') { e.preventDefault(); if (v.sel.size) return v.acts.favsel(); }
+    if (e.key === 'Escape' && v.sel.size) { v.sel.clear(); paint(); }
+  };
+  return v;
+}
+
+function albumsView() {
+  const v = { albums: [] };
+  v.load = async () => { v.albums = (await call('albums')).albums; };
+  v.html = () => `${libNav('albums')}<div class="row between"><h1>Albums</h1></div>
+    <form class="row" data-album-create><input type="text" name="name" placeholder="New album name" aria-label="New album name" required><button class="btn blue" type="submit">Create album</button></form>
+    ${v.albums.length ? `<div class="cards">${v.albums.map((a) => card(`#/library/album/${a.id}`, a.cover, a.name, 'Album', a.count)).join('')}</div>` : '<p class="mute">No albums yet. Create one, then add photos from the library.</p>'}`;
+  return v;
+}
+
+function onThisDayView() {
+  const v = { data: { years: [], total: 0, today: '' }, sel: new Set() };
+  v.load = async () => { v.data = await call('onthisday?' + query({ filter: filter() })); };
+  v.html = () => {
+    const years = v.data.years || [];
+    const body = !years.length ? `<div class="empty"><h2>No photos from this day in past years</h2></div>` : years.map((y) => `<section class="year"><h1>${esc(y.year)} <span class="mute small">${n(y.count)}</span></h1><div class="grid">${y.items.map((it) => libTile(it, v.sel.has(it.id))).join('')}</div></section>`).join('');
+    return `${libNav('onthisday')}<h1>On this day</h1><p class="mute">${esc(day(v.data.today))} in past years · ${some(v.data.total, 'item')}</p>${selBar(v)}${body}`;
+  };
+  const ids = () => [...v.sel];
+  v.acts = {
+    look(el) { return openViewer(idOf(el), { ...filter(), onthisday: true }); },
+    pick(el) { const i = idOf(el); v.sel.has(i) ? v.sel.delete(i) : v.sel.add(i); paint(); },
+    none() { v.sel.clear(); paint(); },
+    async fav(el) { await call('fav', { id: idOf(el), toggle: true }); await refresh(); },
+    async favsel() { if (v.sel.size) { await call('fav', { ids: ids(), on: true }); v.sel.clear(); await refresh(); } },
+    async addalbum(el) { if (el.value && v.sel.size) { await call('albums/add', { id: +el.value, ids: ids() }); v.sel.clear(); await refresh(); } },
+  };
+  v.key = async (e) => { if (e.key.toLowerCase() === 'f' && v.sel.size) { e.preventDefault(); return v.acts.favsel(); } };
+  return v;
+}
+
+let lookFilter = null;
+async function openViewer(id, f) {
+  lookFilter = f || lookFilter || filter();
+  looking = await call('item?' + query({ id, filter: lookFilter }));
   zoom = 1; panX = panY = 0; drawViewer();
 }
-function closeViewer() { looking = null; const box = $('#viewer'); box.hidden = true; box.innerHTML = ''; }
+function closeViewer() { looking = null; lookFilter = null; const box = $('#viewer'); box.hidden = true; box.innerHTML = ''; }
 function drawViewer() {
   const it = looking; if (!it) return closeViewer();
   const live = !!it.original, box = $('#viewer'); box.hidden = false;
@@ -513,8 +619,13 @@ function drawViewer() {
     : `<img src="/${live && it.kind !== 'video' ? 'preview' : 'thumb'}/${it.id}" alt="${esc(it.name)}" draggable="false" style="transform:translate(${panX}px,${panY}px) scale(${zoom})">`;
   const facts = [['Date', day(it.taken)], ['Camera', it.camera || '—'], ['Size', size(it.size)], ['Dimensions', it.width ? `${it.width} × ${it.height}` : '—'], ['Drive', it.drive], ['Path', it.path || it.rel]];
   const alike = (it.alike_items || []).length ? `<div><div class="small mute">Looks like</div><p class="small mute">These look alike but are not identical. Moving one still needs last-copy approval.</p><div class="valike">${it.alike_items.map((o) => `<button type="button" class="alike ${o.id === it.id ? 'on' : ''}" data-v="alike" data-id="${o.id}" title="${esc(o.name)}">${img(o)}<span>${esc(o.name)}${o.keep ? ' · keep' : ''}</span></button>`).join('')}</div><a class="small" href="#/" data-v="pile">Open in Similar</a></div>` : '';
-  box.innerHTML = `<div class="vstage">${media}<div class="vbar"><button class="btn" type="button" data-v="close">Close <kbd>Esc</kbd></button><button class="btn" type="button" data-v="prev" ${it.prev ? '' : 'disabled'}>←</button><button class="btn" type="button" data-v="next" ${it.next ? '' : 'disabled'}>→</button><button class="btn" type="button" data-v="zin">+</button><button class="btn" type="button" data-v="zout">−</button></div>${live ? '' : `<div class="vnote">${esc(it.offline_message || `Plug in ${it.drive} to open the original.`)}</div>`}</div>
-  <aside class="vside"><h2>${esc(label(it))}</h2>${it.alike ? '<p class="small">Similar photo</p>' : ''}${facts.map(([k, val]) => `<div><div class="small mute">${k}</div><div class="wrap">${esc(val)}</div></div>`).join('')}${alike}
+  const albums = (it.album_list || []).map((a) => `<a href="#/library/album/${a.id}" data-v="album">${esc(a.name)}</a>`).join(', ') || 'None';
+  box.innerHTML = `<div class="vstage">${media}<div class="vbar"><button class="btn" type="button" data-v="close">Close <kbd>Esc</kbd></button><button class="btn" type="button" data-v="prev" ${it.prev ? '' : 'disabled'}>←</button><button class="btn" type="button" data-v="next" ${it.next ? '' : 'disabled'}>→</button><button class="btn" type="button" data-v="zin">+</button><button class="btn" type="button" data-v="zout">−</button><button class="btn" type="button" data-v="fav">${it.fav ? '♥ Favorited' : '♡ Favorite'} <kbd>F</kbd></button></div>${live ? '' : `<div class="vnote">${esc(it.offline_message || `Plug in ${it.drive} to open the original.`)}</div>`}</div>
+  <aside class="vside"><h2>${esc(label(it))}</h2>${it.alike ? '<p class="small">Similar photo</p>' : ''}${facts.map(([k, val]) => `<div><div class="small mute">${k}</div><div class="wrap">${esc(val)}</div></div>`).join('')}
+  <div><div class="small mute">Albums</div><div class="wrap">${albums}</div></div>
+  ${(state.albums || []).length ? `<label class="small mute">Add to album<select data-v="addalbum">${'<option value="">Choose an album</option>' + albumOpts()}</select></label>` : ''}
+  ${(it.album_list || []).length ? `<button class="btn" type="button" data-v="unalbum">Remove from ${esc(it.album_list[0].name)}</button>` : ''}
+  ${alike}
   <button class="btn" type="button" data-v="reveal" ${live ? '' : 'disabled'}>Reveal in Finder</button>
   <button class="btn" type="button" data-v="copy" ${live ? '' : 'disabled'}>Copy to Desktop</button>
   <button class="btn" type="button" data-v="share" ${live ? '' : 'disabled'}>Share</button>
@@ -536,6 +647,7 @@ async function viewerKey(e) {
   if (e.key === '+' || e.key === '=') { zoom = Math.min(8, zoom * 1.2); applyZoom(); }
   if (e.key === '-' || e.key === '_') { zoom = Math.max(1, zoom / 1.2); if (zoom === 1) panX = panY = 0; applyZoom(); }
   const vid = $('#viewer video'); if (e.key === ' ' && vid) { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }
+  if (e.key.toLowerCase() === 'f' && looking) { e.preventDefault(); await call('fav', { id: looking.id, toggle: true }); looking = await call('item?' + query({ id: looking.id, filter: lookFilter || filter() })); drawViewer(); await refresh(); }
 }
 async function shareItem() {
   const it = looking; if (!it?.original) return;
@@ -561,10 +673,29 @@ $('#viewer').addEventListener('click', guard(async (e) => {
   if (a === 'share') return shareItem();
   if (a === 'alike' && b.dataset.id) return openViewer(+b.dataset.id);
   if (a === 'pile') { ui.pile = 'sim'; ui.mode = 'grid'; closeViewer(); location.hash = '#/'; }
+  if (a === 'fav') { await call('fav', { id: looking.id, toggle: true }); looking = await call('item?' + query({ id: looking.id, filter: lookFilter || filter() })); drawViewer(); await refresh(); }
+  if (a === 'unalbum' && looking.album_list?.[0]) { await call('albums/remove', { id: looking.album_list[0].id, ids: [looking.id] }); looking = await call('item?' + query({ id: looking.id, filter: lookFilter || filter() })); drawViewer(); await refresh(); }
+  if (a === 'album') closeViewer();
+}));
+$('#viewer').addEventListener('change', guard(async (e) => {
+  const el = e.target.closest('[data-v=addalbum]');
+  if (!el || !looking || !el.value) return;
+  await call('albums/add', { id: +el.value, ids: [looking.id] });
+  looking = await call('item?' + query({ id: looking.id, filter: lookFilter || filter() }));
+  drawViewer(); await refresh();
 }));
 
 let qTimer;
 const applySearch = () => { ui.q = $('#q').value.trim(); if (ui.q && !location.hash.startsWith('#/library')) location.hash = '#/library'; else refresh(); };
+app.addEventListener('submit', guard(async (e) => {
+  const form = e.target.closest('[data-album-create]');
+  if (!form) return;
+  e.preventDefault();
+  const name = form.name.value.trim();
+  if (!name) return;
+  const a = await call('albums/create', { name });
+  location.hash = '#/library/album/' + a.id;
+}));
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); applySearch(); });
 $('#q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(applySearch, 220); });
 
@@ -601,7 +732,7 @@ async function refresh() {
   if (mine === loading && v === view) paint();
   if (looking) {
     try {
-      const again = await call('item?' + query({ id: looking.id, filter: filter() }));
+      const again = await call('item?' + query({ id: looking.id, filter: lookFilter || filter() }));
       if (again.original !== looking.original || again.offline !== looking.offline) { looking = again; drawViewer(); }
       else looking = again;
     } catch { closeViewer(); }
@@ -611,7 +742,9 @@ let shown = null;
 async function route() {
   shown = location.hash;
   const [name, a, ...rest] = location.hash.replace(/^#\/?/, '').split('/'), b = decodeURIComponent(rest.join('/'));
-  closeMenus(); view = { match: () => match(+a, b), folders: () => folders(+a, b), review, log, library: libraryView }[name]?.() || main();
+  closeMenus();
+  const libraryRoute = () => a === 'events' ? eventsView() : a === 'event' ? collectionView('event', +b || +rest[0]) : a === 'favorites' ? collectionView('favorites') : a === 'albums' ? albumsView() : a === 'album' ? collectionView('album', +b || +rest[0]) : a === 'onthisday' ? onThisDayView() : libraryView();
+  view = { match: () => match(+a, b), folders: () => folders(+a, b), review, log, library: libraryRoute }[name]?.() || main();
   scrollTo(0, 0); await guard(refresh)();
 }
 addEventListener('hashchange', route);

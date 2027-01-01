@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import browse, clipsearch, drives, export, library, media, smartsearch
+from . import albums, browse, clipsearch, drives, events, export, library, media, smartsearch
 from .db import DB
 from .indexer import Indexer
 from .mover import Mover, summary
@@ -34,6 +34,8 @@ class App:
         self.thumbs = media.Thumbs(self.db.home)
         self.thumbs.keep = self._thumb_keys
         self.indexer = Indexer(self.db, self.thumbs)
+        albums.sync(self.db)
+        events.recompute(self.db)
         self.token = secrets.token_urlsafe(24)
         self.clip_job = None
         self._warming = False
@@ -81,7 +83,9 @@ class App:
                 "folders": self.matches.found[:50] if busy else self.matches.get()[:50],
                 "job": self.mover.job.status() if self.mover.job else None,
                 "index": self.indexer.status(),
-                "clip_job": self.clip_job}
+                "clip_job": self.clip_job,
+                "albums": albums.list_albums(self.db),
+                "favorites": len(albums.favorite_ids(self.db))}
 
     def volumes(self):
         have = [(s["volume"], s["rel"]) for s in self.sources()]
@@ -159,6 +163,8 @@ class App:
             self.db.con.execute("DELETE FROM sources WHERE id=?", (s["id"],))
         library.regroup(self.db)
         library.regroup_similar(self.db)
+        albums.sync(self.db)
+        events.recompute(self.db, force=True)
 
     def reorder(self, ids):
         with self.db:
@@ -279,6 +285,14 @@ class App:
             return smartsearch.search(self.db, q.get("q", ""), int(q.get("limit") or 120), clip_on)
         if path == "index":
             return self.indexer.status()
+        if path == "events":
+            return {"trips": events.listing(self.db, "trip"), "events": events.listing(self.db, "event")}
+        if path == "event":
+            return events.one(self.db, num("id", 0))
+        if path == "albums":
+            return {"albums": albums.list_albums(self.db)}
+        if path == "onthisday":
+            return browse.on_this_day(self.db, q.get("today") or None, f)
         raise KeyError(path)
 
     def post(self, path, b):
@@ -350,6 +364,21 @@ class App:
             self.db.set_setting("clip_enabled", "0")
             self.indexer.clip_on = False
             return clipsearch.status(self.db.home, False)
+        if path == "fav":
+            ids = [int(i) for i in b.get("ids") or ([b["id"]] if b.get("id") else [])]
+            if b.get("toggle") and len(ids) == 1:
+                return albums.toggle_fav(self.db, ids[0])
+            return albums.set_fav(self.db, ids, b.get("on", True))
+        if path == "albums/create":
+            return albums.create_album(self.db, b.get("name"))
+        if path == "albums/rename":
+            return albums.rename_album(self.db, b["id"], b.get("name"))
+        if path == "albums/delete":
+            return albums.delete_album(self.db, b["id"])
+        if path == "albums/add":
+            return albums.add_to_album(self.db, b["id"], b.get("ids") or [])
+        if path == "albums/remove":
+            return albums.remove_from_album(self.db, b["id"], b.get("ids") or [])
         raise KeyError(path)
 
     def enable_clip(self):

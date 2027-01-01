@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import clipsearch, drives, library, places, vision
+from . import albums, clipsearch, drives, events, library, places, vision
 
 ITEM = library.ITEM
 
@@ -121,6 +121,8 @@ class Indexer:
                     return
                 if not self.again and not self._pending():
                     break
+            albums.sync(self.db)
+            events.recompute(self.db)
             if not self.stop.is_set():
                 self.phase = "Idle"
         except Exception as e:
