@@ -11,7 +11,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStar
 const opts = (list, now) => list.map(([v, t]) => `<option value="${esc(v)}" ${String(now ?? '') === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('');
 
 let state = null, view = null, loading = 0, dragging = false;
-const ui = Object.assign({ pile: 'dup', mode: 'grid', sort: 'big', streets: false }, JSON.parse(localStorage.getItem('photo-cleanup-2') || '{}'), { filter: {}, only: [], showFilters: false, menu: null, rename: null, removing: null, adding: null });
+const ui = Object.assign({ pile: 'dup', mode: 'grid', sort: 'big', streets: false }, JSON.parse(localStorage.getItem('photo-cleanup-2') || '{}'), { filter: {}, only: [], showFilters: false, menu: null, rename: null, removing: null, adding: null, q: '' });
 const save = () => localStorage.setItem('photo-cleanup-2', JSON.stringify({ pile: ui.pile, mode: ui.mode, sort: ui.sort, streets: ui.streets }));
 
 async function call(path, body) {
@@ -25,7 +25,7 @@ let sayTimer;
 function say(text, bad) { const s = $('#status'); s.textContent = text; s.classList.toggle('bad', !!bad); clearTimeout(sayTimer); sayTimer = setTimeout(() => { s.textContent = ''; }, bad ? 12000 : 5000); }
 const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { say(e.message, true); } };
 
-const filter = () => ({ ...ui.filter, sources: ui.only.length ? ui.only : null });
+const filter = () => ({ ...ui.filter, sources: ui.only.length ? ui.only : null, q: ui.q || '' });
 const drive = (id) => state.drives.find((d) => d.id === id) || { name: 'Removed drive' };
 const path = (it) => `${drive(it.source).name}${it.dir ? ' / ' + it.dir.replaceAll('/', ' / ') : ''}`;
 const label = (it) => it.name + (it.live ? ' + video' : '') + (it.edited ? ' + edit' : '');
@@ -35,7 +35,8 @@ app.addEventListener('error', (e) => {
   const d = document.createElement('div'); d.className = 'noimg'; d.textContent = `${e.target.dataset.pic}: no preview`; e.target.replaceWith(d);
 }, true);
 const stage = (it) => it.kind === 'video' ? `<video src="/media/${it.id}" poster="/thumb/${it.id}" controls autoplay muted playsinline></video>` : img(it, 'preview');
-const tile = (it, sel, see = true) => `<div class="tile ${sel ? 'sel' : ''}" data-id="${it.id}"><button type="button" data-do="pick" aria-pressed="${!!sel}" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${see ? '<button type="button" class="view" data-do="open">View</button>' : ''}</div>`;
+const offline = (it) => it.offline || (state && !drive(it.source).connected);
+const tile = (it, sel, see = true) => `<div class="tile ${sel ? 'sel' : ''} ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="pick" aria-pressed="${!!sel}" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}${see ? '<button type="button" class="view" data-do="open">View</button>' : ''}</div>`;
 
 // ---- drives ----
 const KINDS = [['rest', 'Photos'], ['dup', 'Duplicates'], ['shot', 'Screenshots']];
@@ -125,7 +126,9 @@ document.addEventListener('change', guard(async (e) => { const el = e.target.clo
 document.addEventListener('focusout', (e) => { if (ui.rename && e.target.dataset?.change === 'rename') setTimeout(() => { if (ui.rename) { ui.rename = null; paint(); } }, 200); });
 document.addEventListener('keydown', guard(async (e) => {
   if (e.target.dataset?.change === 'rename') { if (e.key === 'Escape') { ui.rename = null; paint(); } if (e.key === 'Enter') e.target.blur(); return; }
-  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT)$/.test(e.target.tagName)) return;
+  if (looking) return viewerKey(e);
+  if (e.key === '/' && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); $('#q').focus(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === 'Escape' && ui.menu) { closeMenus(); return paint(); }
   if (e.shiftKey && /^Arrow(Left|Right)$/.test(e.key) && e.target.matches?.('.drive .name')) { // reorder without a mouse
     e.preventDefault();
@@ -219,7 +222,7 @@ function main() {
       if (!v.map.el.clientWidth) { v.items = []; return; }
       await drawPins(); p.filter = now();
     }
-    const r = await call('items?' + query({ ...p, limit: Math.min(2000, more ? v.items.length + 120 : Math.max(120, v.items.length)) }));
+    const r = await call('items?' + query({ ...p, limit: more ? v.items.length + 120 : Math.max(120, v.items.length) }));
     v.items = r.items; v.total = r.total;
     const here = new Set(v.items.map((i) => i.id)); v.sel = new Set([...v.sel].filter((i) => here.has(i)));
   };
@@ -263,13 +266,13 @@ function main() {
       const m = (i.taken || '').slice(0, 7); let h = '';
       if (byDate && m !== last) { last = m; h = `<div class="month"><h2>${month(m)}</h2><button class="link small" type="button" data-do="month" data-m="${m}">Select</button></div>`; }
       return h + tile(i, v.all || v.sel.has(i.id));
-    }).join('')}</div></div>${v.items.length < v.total && v.items.length < 2000 ? '<button class="btn" type="button" data-do="more">Show more</button>' : ''}`;
+    }).join('')}</div></div>${v.items.length < v.total ? '<button class="btn" type="button" data-do="more">Show more</button>' : ''}`;
   };
   const map = () => !v.ext?.n ? `<div class="empty"><h2>None of these photos have a location</h2></div>` : `<div id="mapslot"></div>${v.ext.total > v.ext.n ? `<p class="small mute">${some(v.ext.total - v.ext.n, 'item')} without a location ${v.ext.total - v.ext.n === 1 ? "isn't" : "aren't"} on the map.</p>` : ''}${grid()}`;
   v.html = () => {
     if (!state.drives.length) return `<div class="empty" style="min-height:60vh;justify-content:center"><h1>Add a drive to start</h1><p>Reading a drive never changes anything on it.</p><button class="btn blue" type="button" data-do="add">Add a drive</button><div style="width:min(520px,100%);text-align:left">${addPanel()}</div></div>`;
     const used = Object.values(ui.filter).filter(Boolean).length;
-    return `${ui.mode === 'one' ? '' : driveStrip()}<div class="row between" style="gap:12px 24px"><nav class="piles">${ui.mode === 'one' ? '<button class="btn" type="button" data-do="back">Back <kbd>Esc</kbd></button>' : ''}${PILES.map(([id, t]) => `<button type="button" class="pile ${ui.pile === id ? 'on' : ''}" aria-pressed="${ui.pile === id}" data-do="pile" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></button>`).join('')}</nav>
+    return `${ui.mode === 'one' ? '' : driveStrip()}<div class="row between" style="gap:12px 24px"><nav class="piles">${ui.mode === 'one' ? '<button class="btn" type="button" data-do="back">Back <kbd>Esc</kbd></button>' : ''}<a class="pile" href="#/library">Library <span>${n(state.library || 0)}</span></a>${PILES.map(([id, t]) => `<button type="button" class="pile ${ui.pile === id ? 'on' : ''}" aria-pressed="${ui.pile === id}" data-do="pile" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></button>`).join('')}</nav>
     <div class="row">${ui.mode === 'folders' ? '' : `<select data-change="sort" aria-label="Sort">${opts([['big', 'Biggest first'], ['new', 'Newest first'], ['old', 'Oldest first']], ui.sort)}</select><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button>`}<span class="seg">${MODES[ui.pile].map(([m, t]) => `<button class="btn ${ui.mode === m ? 'on' : ''}" type="button" data-do="mode" data-mode="${m}">${t}</button>`).join('')}</span></div></div>
     ${ui.mode === 'folders' ? '' : filters()}${{ one, folders, map }[ui.mode]?.() ?? (ui.pile === 'dup' || ui.pile === 'sim' ? sets() : grid())}`;
   };
@@ -417,6 +420,138 @@ function log() {
   return v;
 }
 
+// ---- library, search, viewer ----
+let looking = null, zoom = 1, panX = 0, panY = 0, dragPan = null;
+const libTile = (it) => `<div class="tile ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>`;
+
+function libraryView() {
+  const v = { timeline: { years: [], total: 0 }, days: {}, cameras: [], io: null };
+  v.load = async () => {
+    v.timeline = await call('timeline?' + query({ filter: filter() }));
+    v.days = {};
+    if (ui.showFilters) v.cameras = await call('cameras?' + query({ pile: 'library', filter: filter() }));
+  };
+  const filters = () => { const f = ui.filter; return !ui.showFilters ? '' : `<div class="panel"><div class="filters row">
+    <label>Camera<select data-change="set" name="camera">${opts([['', 'Any'], ...v.cameras.map((c) => c.camera ? [c.camera, `${c.camera} (${n(c.n)})`] : ['-', `No camera details (${n(c.n)})`])], f.camera)}</select></label>
+    <label>Place<select data-change="set" name="place">${opts([['', 'Any'], ['yes', 'Has a location'], ['no', 'No location']], f.place)}</select></label>
+    <label>Type<select data-change="set" name="kind">${opts([['', 'Any'], ['photo', 'Photos'], ['video', 'Videos']], f.kind)}</select></label>
+    <label>Size<select data-change="set" name="min_size">${opts([['', 'Any'], ['5000000', 'Over 5 MB'], ['50000000', 'Over 50 MB'], ['500000000', 'Over 500 MB']], f.min_size)}</select></label>
+    <label>From<input type="date" data-change="set" name="from" value="${esc(f.from || '')}"></label><label>To<input type="date" data-change="set" name="to" value="${esc(f.to || '')}"></label>
+    <label>Folder contains<input type="text" data-change="set" name="folder" value="${esc(f.folder || '')}"></label><button class="btn plain" type="button" data-do="clear">Clear</button></div></div>`; };
+  const dayName = (d) => d ? new Date(d + 'T12:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : 'No date';
+  v.html = () => {
+    if (!state.drives.length) return `<div class="empty" style="min-height:60vh;justify-content:center"><h1>Add a drive to start</h1><p>Reading a drive never changes anything on it.</p><button class="btn blue" type="button" data-do="add">Add a drive</button></div>`;
+    const used = Object.values(ui.filter).filter(Boolean).length;
+    const years = v.timeline.years || [];
+    const body = !years.length ? `<div class="empty"><h2>${ui.q || Object.values(ui.filter).some(Boolean) || ui.only.length ? 'Nothing matches' : 'No photos yet'}</h2></div>` : `<div class="lib"><div class="years">${years.map((y) => `<section class="year" id="year-${esc(y.year)}"><h1>${esc(y.year)} <span class="mute small">${n(y.count)}</span></h1>${y.months.map((m) => `<section class="monthblock" id="month-${esc(m.month)}"><h2>${month(m.month)}</h2>${m.days.map((d) => {
+      const items = v.days[d.day];
+      const cols = Math.max(1, Math.floor((app.clientWidth - 220) / 156));
+      const rows = Math.ceil(d.count / cols);
+      return `<section class="dayblock" id="day-${esc(d.day)}" data-day="${esc(d.day)}"><h3>${esc(dayName(d.day))} · ${some(d.count, 'item')}</h3><div class="grid" style="min-height:${items ? '0' : rows * 156}px">${items ? items.map(libTile).join('') : ''}</div></section>`;
+    }).join('')}</section>`).join('')}</section>`).join('')}</div>
+    <nav class="scrub" aria-label="Jump to a date">${years.map((y) => `<b>${esc(y.year)}</b>${y.months.map((m) => `<button type="button" data-do="jump" data-to="month-${esc(m.month)}">${month(m.month).replace(' ' + y.year, '')} <span class="mute">${n(m.count)}</span></button>`).join('')}`).join('')}</nav></div>`;
+    return `${driveStrip()}<div class="row between"><nav class="piles"><a class="pile on" href="#/library">Library <span>${n(v.timeline.total)}</span></a>${PILES.map(([id, t]) => `<a class="pile" href="#/" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></a>`).join('')}</nav>
+    <div class="row"><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button></div></div>
+    ${filters()}${ui.q ? `<p class="mute">Results for “${esc(ui.q)}” · ${some(v.timeline.total, 'item')}</p>` : `<p class="mute">${some(v.timeline.total, 'item')}${ui.only.length === 1 ? ` on ${esc(drive(ui.only[0]).name)}` : ` across ${some(state.drives.length, 'drive')}`}</p>`}${body}`;
+  };
+  const fill = async (day) => {
+    if (v.days[day]) return;
+    const r = await call('library?' + query({ filter: filter(), day, limit: 500 }));
+    v.days[day] = r.items;
+    const box = $(`#day-${CSS.escape(day)} .grid`);
+    if (box) { box.style.minHeight = '0'; box.innerHTML = r.items.map(libTile).join(''); }
+  };
+  v.shown = () => {
+    v.io?.disconnect();
+    v.io = new IntersectionObserver((ents) => { for (const e of ents) if (e.isIntersecting) fill(e.target.dataset.day); }, { rootMargin: '800px' });
+    app.querySelectorAll('.dayblock').forEach((el) => v.io.observe(el));
+  };
+  const clean = async () => { v.days = {}; await refresh(); };
+  v.acts = {
+    look(el) { return openViewer(idOf(el)); },
+    jump(el) {
+      const node = document.getElementById(el.dataset.to);
+      if (node) scrollTo({ top: Math.max(0, node.getBoundingClientRect().top + scrollY - 88) });
+    },
+    filters() { ui.showFilters = !ui.showFilters; return refresh(); },
+    set(el) { ui.filter[el.name] = el.value; return clean(); },
+    clear() { ui.filter = {}; ui.only = []; ui.q = ''; $('#q').value = ''; return clean(); },
+    only(el) { const id = idOf(el); ui.only = ui.only.includes(id) ? ui.only.filter((x) => x !== id) : [...ui.only, id]; return clean(); },
+  };
+  v.key = async (e) => { if (e.key === 'Escape' && (ui.q || Object.values(ui.filter).some(Boolean))) { ui.filter = {}; ui.q = ''; $('#q').value = ''; return clean(); } };
+  return v;
+}
+
+async function openViewer(id) {
+  looking = await call('item?' + query({ id, filter: filter() }));
+  zoom = 1; panX = panY = 0; drawViewer();
+}
+function closeViewer() { looking = null; const box = $('#viewer'); box.hidden = true; box.innerHTML = ''; }
+function drawViewer() {
+  const it = looking; if (!it) return closeViewer();
+  const live = !!it.original, box = $('#viewer'); box.hidden = false;
+  const media = it.kind === 'video' && live ? `<video src="/media/${it.id}" poster="/preview/${it.id}" controls autoplay playsinline></video>`
+    : `<img src="/${live && it.kind !== 'video' ? 'preview' : 'thumb'}/${it.id}" alt="${esc(it.name)}" draggable="false" style="transform:translate(${panX}px,${panY}px) scale(${zoom})">`;
+  const facts = [['Date', day(it.taken)], ['Camera', it.camera || '—'], ['Size', size(it.size)], ['Dimensions', it.width ? `${it.width} × ${it.height}` : '—'], ['Drive', it.drive], ['Path', it.path || it.rel]];
+  box.innerHTML = `<div class="vstage">${media}<div class="vbar"><button class="btn" type="button" data-v="close">Close <kbd>Esc</kbd></button><button class="btn" type="button" data-v="prev" ${it.prev ? '' : 'disabled'}>←</button><button class="btn" type="button" data-v="next" ${it.next ? '' : 'disabled'}>→</button><button class="btn" type="button" data-v="zin">+</button><button class="btn" type="button" data-v="zout">−</button></div>${live ? '' : `<div class="vnote">${esc(it.offline_message || `Plug in ${it.drive} to open the original.`)}</div>`}</div>
+  <aside class="vside"><h2>${esc(label(it))}</h2>${facts.map(([k, val]) => `<div><div class="small mute">${k}</div><div class="wrap">${esc(val)}</div></div>`).join('')}
+  <button class="btn" type="button" data-v="reveal" ${live ? '' : 'disabled'}>Reveal in Finder</button>
+  <button class="btn" type="button" data-v="copy" ${live ? '' : 'disabled'}>Copy to Desktop</button>
+  <button class="btn" type="button" data-v="share" ${live ? '' : 'disabled'}>Share</button>
+  <p class="small mute">Original files are copied, never moved.</p></aside>`;
+  bindViewer();
+}
+function bindViewer() {
+  const stage = $('.vstage'); if (!stage) return;
+  stage.addEventListener('wheel', (e) => { if (looking?.kind === 'video' && looking.original) return; e.preventDefault(); zoom = Math.max(1, Math.min(8, zoom * (e.deltaY < 0 ? 1.12 : 0.9))); if (zoom === 1) panX = panY = 0; applyZoom(); }, { passive: false });
+  stage.addEventListener('pointerdown', (e) => { if (e.target.closest('button,video')) return; dragPan = { x: e.clientX - panX, y: e.clientY - panY }; stage.setPointerCapture(e.pointerId); });
+  stage.addEventListener('pointermove', (e) => { if (!dragPan) return; panX = e.clientX - dragPan.x; panY = e.clientY - dragPan.y; applyZoom(); });
+  stage.addEventListener('pointerup', () => { dragPan = null; });
+}
+function applyZoom() { const img = $('#viewer .vstage img'); if (img) img.style.transform = `translate(${panX}px,${panY}px) scale(${zoom})`; }
+async function viewerKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); return closeViewer(); }
+  if (e.key === 'ArrowLeft' && looking?.prev) { e.preventDefault(); return openViewer(looking.prev); }
+  if (e.key === 'ArrowRight' && looking?.next) { e.preventDefault(); return openViewer(looking.next); }
+  if (e.key === '+' || e.key === '=') { zoom = Math.min(8, zoom * 1.2); applyZoom(); }
+  if (e.key === '-' || e.key === '_') { zoom = Math.max(1, zoom / 1.2); if (zoom === 1) panX = panY = 0; applyZoom(); }
+  const vid = $('#viewer video'); if (e.key === ' ' && vid) { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }
+}
+async function shareItem() {
+  const it = looking; if (!it?.original) return;
+  try {
+    const r = await fetch(`/${it.kind === 'video' ? 'media' : 'preview'}/${it.id}`);
+    const blob = await r.blob();
+    const file = new File([blob], it.name, { type: blob.type || 'application/octet-stream' });
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: it.name }); return; }
+    if (navigator.share) { await navigator.share({ title: it.name, text: it.path }); return; }
+    say('Sharing isn’t available in this browser. Use Reveal in Finder instead.', true);
+  } catch (e) { if (e.name !== 'AbortError') say(e.message || 'Could not share.', true); }
+}
+$('#viewer').addEventListener('click', guard(async (e) => {
+  const b = e.target.closest('[data-v]'); if (!b || !looking) return;
+  const a = b.dataset.v;
+  if (a === 'close') return closeViewer();
+  if (a === 'prev' && looking.prev) return openViewer(looking.prev);
+  if (a === 'next' && looking.next) return openViewer(looking.next);
+  if (a === 'zin') { zoom = Math.min(8, zoom * 1.2); return applyZoom(); }
+  if (a === 'zout') { zoom = Math.max(1, zoom / 1.2); if (zoom === 1) panX = panY = 0; return applyZoom(); }
+  if (a === 'reveal') { await call('reveal', { id: looking.id }); say('Shown in Finder'); }
+  if (a === 'copy') { const r = await call('copy', { id: looking.id }); say(`Copied ${r.name} to the Desktop`); }
+  if (a === 'share') return shareItem();
+}));
+
+let qTimer;
+const applySearch = () => { ui.q = $('#q').value.trim(); if (ui.q && !location.hash.startsWith('#/library')) location.hash = '#/library'; else refresh(); };
+$('#search').addEventListener('submit', (e) => { e.preventDefault(); applySearch(); });
+$('#q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(applySearch, 220); });
+
+// Clicking a cleanup pile from the library should land on that pile.
+app.addEventListener('click', (e) => {
+  const a = e.target.closest('a.pile[data-pile]');
+  if (a) ui.pile = a.dataset.pile;
+});
+
 // ---- routing and refresh ----
 function paint() {
   if (!state || !view || dragging) return;
@@ -424,6 +559,9 @@ function paint() {
   const at = document.activeElement?.closest?.('#app [data-do]'), focus = at && [at.dataset.do, at.closest('[data-id]')?.dataset.id], open = !!$('.panel details[open]', app);
   app.innerHTML = view.html();
   const slot = $('#mapslot'); if (slot && view.map) { slot.replaceWith(view.map.el); view.map.draw(); }
+  view.shown?.();
+  const lib = location.hash.startsWith('#/library');
+  $('#nav-lib')?.classList.toggle('on', lib); $('#nav-clean')?.classList.toggle('on', !lib && (location.hash === '' || location.hash === '#/' || location.hash === '#'));
   const again = $('.stage video', app); if (again && keep && again.getAttribute('src') === keep.src) again.currentTime = keep.t;
   if (open && $('.panel details', app)) $('.panel details', app).open = true;
   if (focus) (focus[1] ? $(`[data-id="${focus[1]}"] [data-do="${focus[0]}"], [data-id="${focus[1]}"][data-do="${focus[0]}"]`, app) : $(`[data-do="${focus[0]}"]`, app))?.focus({ preventScroll: true });
@@ -436,12 +574,19 @@ async function refresh() {
   state = s; ui.only = ui.only.filter((i) => s.drives.some((d) => d.id === i));
   await v.load?.();
   if (mine === loading && v === view) paint();
+  if (looking) {
+    try {
+      const again = await call('item?' + query({ id: looking.id, filter: filter() }));
+      if (again.original !== looking.original || again.offline !== looking.offline) { looking = again; drawViewer(); }
+      else looking = again;
+    } catch { closeViewer(); }
+  }
 }
 let shown = null;
 async function route() {
   shown = location.hash;
   const [name, a, ...rest] = location.hash.replace(/^#\/?/, '').split('/'), b = decodeURIComponent(rest.join('/'));
-  closeMenus(); view = { match: () => match(+a, b), folders: () => folders(+a, b), review, log }[name]?.() || main();
+  closeMenus(); view = { match: () => match(+a, b), folders: () => folders(+a, b), review, log, library: libraryView }[name]?.() || main();
   scrollTo(0, 0); await guard(refresh)();
 }
 addEventListener('hashchange', route);
@@ -454,7 +599,7 @@ setInterval(async () => {
     const s = await call('state?' + query({ filter: filter() })), seen = JSON.stringify([s.drives.map((d) => [d.connected, d.scan, d.scan_state, d.error]), s.job, s.trash]);
     if (seen === lastSeen) return;
     const first = !lastSeen; lastSeen = seen;
-    if (!first && !/^(INPUT|SELECT)$/.test(document.activeElement?.tagName) && !ui.menu) await refresh();
+    if (!first && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) && !ui.menu) await refresh();
   } catch { /* the app is closed or restarting */ }
 }, 1500);
 route();

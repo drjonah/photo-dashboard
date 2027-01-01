@@ -31,7 +31,6 @@ CREATE INDEX IF NOT EXISTS f_quick ON files(quick);
 CREATE INDEX IF NOT EXISTS f_parent ON files(parent);
 CREATE INDEX IF NOT EXISTS f_dir ON files(source, dir);
 CREATE INDEX IF NOT EXISTS f_pile ON files(state, decision, is_extra, shot);
-CREATE INDEX IF NOT EXISTS f_similar ON files(similar);
 CREATE TABLE IF NOT EXISTS rules(
   source INTEGER NOT NULL, dir TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY(source, dir));
 CREATE TABLE IF NOT EXISTS keepers(full TEXT PRIMARY KEY, file INTEGER NOT NULL);
@@ -67,7 +66,10 @@ class DB:
                           ("phash", "TEXT"), ("similar", "INTEGER")):
             if col not in have:
                 self.con.execute(f"ALTER TABLE files ADD COLUMN {col} {kind}")
+        # Indexes and tables added after the first release. Safe on an index from either later version.
         self.con.execute("CREATE INDEX IF NOT EXISTS f_similar ON files(similar)")
+        self.con.execute("CREATE INDEX IF NOT EXISTS f_taken ON files(taken)")
+        self.con.execute("CREATE INDEX IF NOT EXISTS f_camera ON files(camera)")
         self.con.execute("CREATE TABLE IF NOT EXISTS similar_keepers(grp INTEGER PRIMARY KEY, file INTEGER NOT NULL)")
         self.rev = 0  # bumped whenever the index or a decision changes
 

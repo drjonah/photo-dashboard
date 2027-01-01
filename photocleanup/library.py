@@ -209,6 +209,12 @@ def pile_sql(pile, f):
         args += [south, north, west, east]
     if f.get("safe"):
         where.append("safe_extra=1")
+    if f.get("q"):
+        from . import search
+        extra, extra_args = search.clause(f["q"])
+        if extra:
+            where.append(extra)
+            args += extra_args
     return " AND ".join(where), args
 
 
@@ -233,7 +239,7 @@ def public(r):
 def items(db, pile, f, sort="big", offset=0, limit=120):
     w, a = pile_sql(pile, f)
     rows = db.all(f"SELECT * FROM files WHERE {w} ORDER BY {SORTS.get(sort, SORTS['big'])} "
-                  "LIMIT ? OFFSET ?", [*a, min(int(limit), 2000), int(offset)])
+                  "LIMIT ? OFFSET ?", [*a, max(1, int(limit)), int(offset)])
     out = [public(r) for r in rows]
     where = {r["id"]: (r["source"], r["dir"]) for r in _by_ids(db, [r["keeper"] for r in rows])}
     for o in out:

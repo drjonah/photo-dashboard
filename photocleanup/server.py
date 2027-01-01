@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import drives, library, media
+from . import browse, drives, export, library, media
 from .db import DB
 from .mover import Mover, summary
 from .scanner import Scanner
@@ -31,7 +31,13 @@ class App:
         self.mover = Mover(self.db)
         self.matches = library.FolderMatches(self.db)
         self.thumbs = media.Thumbs(self.db.home)
+        self.thumbs.keep = self._thumb_keys
         self.token = secrets.token_urlsafe(24)
+        self._warming = False
+
+    def _thumb_keys(self):
+        return {r["quick"][:40] for r in self.db.all(
+            "SELECT DISTINCT quick FROM files WHERE quick IS NOT NULL")}
 
     # ---- reads ----
 
@@ -66,6 +72,7 @@ class App:
         t = self.db.one("SELECT COUNT(*) n, COALESCE(SUM(size),0) b FROM trash WHERE status='moved'")
         busy = bool(self.scanner.jobs)
         return {"drives": self.drive_list(), "piles": library.counts(self.db, f), "rev": self.db.rev,
+                "library": browse.count(self.db, f),
                 "trash": {"count": t["n"], "bytes": t["b"]}, "sample": self.sample,
                 "can_undo": self.db.one("SELECT 1 FROM history LIMIT 1") is not None,
                 "folders": self.matches.found[:50] if busy else self.matches.get()[:50],
@@ -185,6 +192,23 @@ class App:
                 traceback.print_exc()
             time.sleep(4)
 
+    def warm(self):
+        """Make 480px thumbs while drives are plugged in, so unplugged drives stay browsable."""
+        while True:
+            try:
+                roots = {s["id"]: drives.root(s) for s in self.sources()}
+                for r in self.db.all(
+                        f"SELECT id, source, rel, quick, kind FROM files WHERE {library.ITEM} AND quick IS NOT NULL"):
+                    root = roots.get(r["source"])
+                    if not root or self.thumbs.have(r["quick"], 480):
+                        continue
+                    path = os.path.join(root, r["rel"])
+                    if os.path.isfile(path):
+                        self.thumbs.get(r["quick"], 480, path, r["kind"])
+            except Exception:
+                traceback.print_exc()
+            time.sleep(6)
+
     def pick_folder(self):
         r = subprocess.run(["osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a folder of photos")'],
                            capture_output=True, text=True)
@@ -203,7 +227,15 @@ class App:
             return self.state(f)
         if path == "items":
             return library.items(self.db, q["pile"], f, q.get("sort"), num("offset", 0), num("limit", 120))
+        if path == "library":
+            return browse.items(self.db, f, num("offset", 0), num("limit", 120), q.get("day") or None)
+        if path == "timeline":
+            return browse.timeline(self.db, f)
+        if path == "item":
+            return browse.item(self.db, num("id", 0), f)
         if path == "cameras":
+            if q.get("pile") == "library":
+                return browse.cameras(self.db, f)
             return library.cameras(self.db, q["pile"])
         if path == "points":
             return library.points(self.db, q["pile"], f, q["cell"])
@@ -279,6 +311,10 @@ class App:
             return self.mover.empty(int(b["expected"]), bool(b.get("allow_last")))
         if path == "stop":
             return self.mover.job and self.mover.job.stop.set()
+        if path == "reveal":
+            return export.reveal(self.db, int(b["id"]))
+        if path == "copy":
+            return export.copy_out(self.db, int(b["id"]), b.get("dest"))
         raise KeyError(path)
 
 
@@ -430,6 +466,7 @@ def main(home, port, sample, open_browser):
             if s["scan_state"] == "new":
                 app.scan(s["id"])
     threading.Thread(target=app.watch, daemon=True).start()
+    threading.Thread(target=app.warm, daemon=True).start()
     url = f"http://localhost:{port}"
     print(f"Photo cleanup is running at {url}\nClose this window or press Control-C to stop it.", flush=True)
     if open_browser:
