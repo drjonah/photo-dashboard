@@ -30,6 +30,16 @@ Live Photo video. You can choose a different copy for any photo.
 
 ## Finding photos
 
+- **Library** shows every indexed photo and video on one timeline, grouped by year, month and day. The date
+  list on the right jumps to a month. Capture date comes from the photo or video, or from the file date if
+  there isn't one. Photos in the Similar pile still appear here, marked Similar, with the lookalikes listed
+  in the viewer.
+- **Search** matches the file name, folder, camera, place (the location saved in the photo) and dates such as
+  `2024`, `june 2024` or `2023-07-04`. Filters still apply, including Similar.
+- **Unplugged drives** stay in the library. Thumbnails and details remain; each photo is marked unplugged.
+  Open one and it asks you to plug the drive in to open the original. It becomes live when the drive is back.
+- **Viewer.** Click a photo in the library. ←/→ move, scroll or pinch to zoom, drag to pan, Esc closes.
+  Reveal in Finder, Copy to Desktop (a copy, never a move, and never overwriting) and Share are on the side.
 - **Drives** show free space and how much is photos, duplicates, screenshots and everything else.
 - **Folders**, under Duplicates, lists folders that are mostly copies and compares them side by side.
 - **Filters** narrow a pile by camera, place, type, size, date or folder.
@@ -52,11 +62,16 @@ Live Photo video. You can choose a different copy for any photo.
     python3 -m unittest discover -s tests
 
 The index and thumbnails (up to about 1 GB) live in `~/Library/Application Support/Photo Cleanup`.
-Set `PHOTO_CLEANUP_HOME` to use another folder.
+Set `PHOTO_CLEANUP_HOME` to use another folder. Set `PHOTO_CLEANUP_THUMB_CAP` to change the thumbnail
+cache size in bytes. Thumbnails of photos still in the index are kept ahead of unused pictures, so
+unplugged drives stay browsable.
 
 | File | Job |
 | --- | --- |
 | `scanner.py` | Read-only scan of a drive |
 | `library.py` | Grouping, duplicates, similar photos, piles, decisions |
+| `browse.py` | Library timeline and item lookup |
+| `search.py` | One search over names, folders, cameras, places and dates |
+| `export.py` | Reveal in Finder and copy to the Desktop, never moving or overwriting |
 | `mover.py` | The only code that moves or deletes files |
 | `server.py`, `web/` | Local server and the dashboard |

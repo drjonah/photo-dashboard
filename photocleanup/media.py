@@ -278,16 +278,25 @@ def alike(a, b):
 
 # ---- thumbnails -----------------------------------------------------------
 
+def thumb_cap():
+    """Cache size in bytes. PHOTO_CLEANUP_THUMB_CAP overrides the ~1 GB default."""
+    try:
+        return max(10_000_000, int(os.environ.get("PHOTO_CLEANUP_THUMB_CAP") or 1_000_000_000))
+    except ValueError:
+        return 1_000_000_000
+
+
 class Thumbs:
     """JPEG cache keyed by content, so identical files share one picture and photos on an
     unplugged drive can still be shown. Oldest pictures are dropped past the size cap."""
 
-    def __init__(self, home, cap=1_000_000_000):
+    def __init__(self, home, cap=None):
         self.dir = Path(home) / "thumbs"
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.cap = cap
+        self.cap = thumb_cap() if cap is None else cap
         self.slots = threading.Semaphore(4)
         self.made = 0
+        self.keep = None  # optional callable -> set of key prefixes still in the index
 
     def cached(self, key, px):
         p = self.dir / f"{key[:40]}-{px}.jpg"
@@ -295,6 +304,9 @@ class Thumbs:
             os.utime(p)
             return p
         return None
+
+    def have(self, key, px):
+        return bool(key) and (self.dir / f"{key[:40]}-{px}.jpg").exists()
 
     def get(self, key, px, path, kind):
         if p := self.cached(key, px):
@@ -326,15 +338,26 @@ class Thumbs:
         return out if out.exists() else None
 
     def prune(self):
+        """Drop pictures past the cap. Orphans and large previews go first so 480px
+        thumbs of indexed photos, including ones on unplugged drives, stay."""
+        keep = self.keep() if self.keep else None
         files = []
         for p in self.dir.glob("*.jpg"):
             try:
                 s = p.stat()
-                files.append((s.st_mtime, s.st_size, p))
             except OSError:
-                pass
-        total = sum(f[1] for f in files)
-        for _, size, p in sorted(files):
+                continue
+            stem = p.stem  # {key40}-{px}
+            key, _, px = stem.rpartition("-")
+            try:
+                px = int(px)
+            except ValueError:
+                key, px = stem, 480
+            orphan = keep is not None and key not in keep
+            files.append((orphan, px >= 2048, s.st_mtime, s.st_size, p))
+        total = sum(f[3] for f in files)
+        # Delete orphans first, then previews, then least-recently used thumbs.
+        for orphan, preview, _, size, p in sorted(files, key=lambda f: (not f[0], not f[1], f[2])):
             if total <= self.cap:
                 break
             p.unlink(missing_ok=True)

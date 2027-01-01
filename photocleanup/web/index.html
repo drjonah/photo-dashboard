@@ -10,11 +10,14 @@
 <body>
 <header id="top">
 <a class="logo" href="#/">Photo cleanup</a>
+<nav class="topnav"><a href="#/library" id="nav-lib">Library</a><a href="#/" id="nav-clean">Cleanup</a></nav>
+<form id="search" class="search" role="search"><input id="q" type="search" name="q" placeholder="Search photos, dates, cameras…" autocomplete="off" aria-label="Search photos"></form>
 <span id="status" role="status" aria-live="polite"></span>
 <button class="btn plain" type="button" id="undo" data-do="undo">Undo</button>
 <a class="btn plain" id="trash" href="#/review">To Delete</a>
 </header>
 <div id="app"></div>
+<div id="viewer" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>
