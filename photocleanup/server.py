@@ -13,8 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import browse, drives, export, library, media
+from . import browse, clipsearch, drives, export, library, media, smartsearch
 from .db import DB
+from .indexer import Indexer
 from .mover import Mover, summary
 from .scanner import Scanner
 
@@ -32,7 +33,9 @@ class App:
         self.matches = library.FolderMatches(self.db)
         self.thumbs = media.Thumbs(self.db.home)
         self.thumbs.keep = self._thumb_keys
+        self.indexer = Indexer(self.db, self.thumbs)
         self.token = secrets.token_urlsafe(24)
+        self.clip_job = None
         self._warming = False
 
     def _thumb_keys(self):
@@ -76,7 +79,9 @@ class App:
                 "trash": {"count": t["n"], "bytes": t["b"]}, "sample": self.sample,
                 "can_undo": self.db.one("SELECT 1 FROM history LIMIT 1") is not None,
                 "folders": self.matches.found[:50] if busy else self.matches.get()[:50],
-                "job": self.mover.job.status() if self.mover.job else None}
+                "job": self.mover.job.status() if self.mover.job else None,
+                "index": self.indexer.status(),
+                "clip_job": self.clip_job}
 
     def volumes(self):
         have = [(s["volume"], s["rel"]) for s in self.sources()]
@@ -142,6 +147,13 @@ class App:
         if self.db.one("SELECT 1 FROM trash WHERE source=? AND status NOT IN ('restored','emptied')", (s["id"],)):
             raise ValueError("This drive still has files in To Delete. Restore or empty them first.")
         with self.db:
+            ids = [r["id"] for r in self.db.all("SELECT id FROM files WHERE source=?", (s["id"],))]
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                marks = ",".join("?" * len(part))
+                for t in ("vision", "places", "clip"):
+                    self.db.con.execute(f"DELETE FROM {t} WHERE file IN ({marks})", part)
+                self.db.con.execute(f"DELETE FROM smart_fts WHERE rowid IN ({marks})", part)
             for t in ("files", "rules"):
                 self.db.con.execute(f"DELETE FROM {t} WHERE source=?", (s["id"],))
             self.db.con.execute("DELETE FROM sources WHERE id=?", (s["id"],))
@@ -175,6 +187,12 @@ class App:
         if not self.scanner.jobs:
             self.mover.recover()
         self.scanner.start(s["id"])
+        threading.Thread(target=self._index_after_scan, daemon=True).start()
+
+    def _index_after_scan(self):
+        while self.scanner.jobs:
+            time.sleep(0.2)
+        self.indexer.start()
 
     def watch(self):
         """Look for new photos by itself: once when the app opens, and whenever a drive is plugged in."""
@@ -217,7 +235,7 @@ class App:
     def ids_for(self, b):
         if "ids" in b:
             return [int(i) for i in b["ids"]]
-        w, a = library.pile_sql(b["pile"], b.get("filter") or {})
+        w, a = library.pile_sql(b["pile"], b.get("filter") or {}, self.db)
         return [r["id"] for r in self.db.all(f"SELECT id FROM files WHERE {w}", a)]
 
     def get(self, path, q):
@@ -256,6 +274,11 @@ class App:
             return self.mover.trash()
         if path == "log":
             return [dict(r) for r in self.db.all("SELECT * FROM log ORDER BY id DESC LIMIT 500")]
+        if path == "search":
+            clip_on = self.db.setting("clip_enabled", "0") == "1"
+            return smartsearch.search(self.db, q.get("q", ""), int(q.get("limit") or 120), clip_on)
+        if path == "index":
+            return self.indexer.status()
         raise KeyError(path)
 
     def post(self, path, b):
@@ -315,7 +338,39 @@ class App:
             return export.reveal(self.db, int(b["id"]))
         if path == "copy":
             return export.copy_out(self.db, int(b["id"]), b.get("dest"))
+        if path == "index/start":
+            self.indexer.start()
+            return self.indexer.status()
+        if path == "index/pause":
+            self.indexer.pause()
+            return self.indexer.status()
+        if path == "clip/enable":
+            return self.enable_clip()
+        if path == "clip/disable":
+            self.db.set_setting("clip_enabled", "0")
+            self.indexer.clip_on = False
+            return clipsearch.status(self.db.home, False)
         raise KeyError(path)
+
+    def enable_clip(self):
+        if self.clip_job and not self.clip_job.get("finished"):
+            raise ValueError("CLIP is already downloading.")
+        self.clip_job = {"phase": "Starting", "finished": False, "error": None}
+
+        def run():
+            try:
+                def progress(phase):
+                    self.clip_job = {"phase": phase, "finished": False, "error": None}
+                clipsearch.install(self.db.home, progress)
+                self.db.set_setting("clip_enabled", "1")
+                self.indexer.clip_on = True
+                self.clip_job = {"phase": "Ready", "finished": True, "error": None}
+                self.indexer.start()
+            except Exception as e:
+                self.clip_job = {"phase": "Failed", "finished": True, "error": str(e)}
+
+        threading.Thread(target=run, daemon=True).start()
+        return self.clip_job
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -467,6 +522,7 @@ def main(home, port, sample, open_browser):
                 app.scan(s["id"])
     threading.Thread(target=app.watch, daemon=True).start()
     threading.Thread(target=app.warm, daemon=True).start()
+    app.indexer.start()
     url = f"http://localhost:{port}"
     print(f"Photo cleanup is running at {url}\nClose this window or press Control-C to stop it.", flush=True)
     if open_browser:

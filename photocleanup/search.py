@@ -6,8 +6,8 @@ the app calls."""
 import re
 from datetime import date, timedelta
 
-# Text columns. `place` is special: lat/lon today, a city column later.
-FIELDS = ("name", "dir", "camera", "place")
+# Text columns. `place` still matches lat/lon; city, labels and OCR are columns on files.
+FIELDS = ("name", "dir", "camera", "place", "city", "region", "country", "labels", "ocr")
 
 MONTHS = {m: i for i, names in enumerate((
     ("january", "jan"), ("february", "feb"), ("march", "mar"), ("april", "apr"),
@@ -140,16 +140,34 @@ def parse(q, today=None):
     return {"dates": dates, "text": text}
 
 
-def clause(q, today=None, fields=FIELDS):
-    """SQL AND-fragment and args. Empty query matches everything."""
+def clause(q, today=None, fields=FIELDS, extra_ids=None):
+    """SQL AND-fragment and args. Empty query matches everything.
+
+    extra_ids are photos that matched another source, such as CLIP similarity.
+    They are OR-ed with the text match so a phrase like "kid on a beach at sunset"
+    can still find a picture that does not contain those words.
+    """
     parsed = parse(q, today)
     where, args = [], []
     for start, end in parsed["dates"]:
         where.append("substr(taken,1,10)>=? AND substr(taken,1,10)<=?")
         args += [start.isoformat(), end.isoformat()]
     cols = [PLACE_SQL if f == "place" else f"ifnull({f},'')" for f in fields]
+    text_where, text_args = [], []
     for token in parsed["text"]:
         bit = " OR ".join(f"instr(lower({c}), lower(?))>0" for c in cols)
-        where.append(f"({bit})")
-        args += [token] * len(cols)
+        text_where.append(f"({bit})")
+        text_args += [token] * len(cols)
+    ids = [int(i) for i in (extra_ids or [])]
+    if text_where and ids:
+        marks = ",".join("?" * len(ids))
+        where.append(f"(({' AND '.join(text_where)}) OR id IN ({marks}))")
+        args += text_args + ids
+    elif text_where:
+        where += text_where
+        args += text_args
+    elif ids:
+        marks = ",".join("?" * len(ids))
+        where.append(f"id IN ({marks})")
+        args += ids
     return (" AND ".join(where), args) if where else ("", [])

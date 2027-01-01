@@ -6,7 +6,7 @@ WHEN = "COALESCE(NULLIF(taken,''), strftime('%Y-%m-%dT%H:%M:%S', mtime/100000000
 DAY = f"substr({WHEN},1,10)"
 
 
-def where(f):
+def where(f, db=None):
     """All indexed photos and videos, including ones already kept or marked."""
     sql, args = [library.ITEM], []
     if f.get("sources") is not None:
@@ -45,7 +45,13 @@ def where(f):
         args += [south, north, west, east]
     q = (f.get("q") or "").strip()
     if q:
-        extra, extra_args = search.clause(q)
+        extra_ids = None
+        if db is not None:
+            from . import smartsearch
+            clip_on = db.setting("clip_enabled", "0") == "1"
+            kept, _err = smartsearch.clip_ids(db, q, 200, clip_on, other_hits=True)
+            extra_ids = [fid for _sim, fid in kept]
+        extra, extra_args = search.clause(q, extra_ids=extra_ids)
         if extra:
             sql.append(extra)
             args += extra_args
@@ -66,7 +72,7 @@ def online_ids(db):
 
 
 def items(db, f, offset=0, limit=120, day=None):
-    w, a = where(f)
+    w, a = where(f, db)
     if day:
         w, a = f"{w} AND {DAY}=?", [*a, day]
     limit, offset = max(1, min(int(limit), 500)), max(0, int(offset))
@@ -75,22 +81,29 @@ def items(db, f, offset=0, limit=120, day=None):
     online = online_ids(db)
     names = {s["id"]: s["name"] for s in db.all("SELECT id, name FROM sources")}
     out = []
+    why = {}
+    q = (f.get("q") or "").strip()
+    if q:
+        from . import smartsearch
+        why, _err = smartsearch.why_for(db, q, db.setting("clip_enabled", "0") == "1")
     for r in rows:
         item = public(r, online)
         item["drive"] = names.get(r["source"], "Removed drive")
+        if q:
+            item["why"] = why.get(r["id"], [])
         out.append(item)
     total = db.one(f"SELECT COUNT(*) n FROM files WHERE {w}", a)["n"]
     return {"items": out, "total": total, "offset": offset}
 
 
 def count(db, f=None):
-    w, a = where(f or {})
+    w, a = where(f or {}, db)
     return db.one(f"SELECT COUNT(*) n FROM files WHERE {w}", a)["n"]
 
 
 def timeline(db, f):
     """Year → month → day counts, newest first. Small even at 100k items."""
-    w, a = where(f)
+    w, a = where(f, db)
     rows = db.all(
         f"SELECT substr({WHEN},1,4) y, substr({WHEN},6,2) m, {DAY} d, COUNT(*) n "
         f"FROM files WHERE {w} GROUP BY 1,2,3 ORDER BY 1 DESC, 2 DESC, 3 DESC", a)
@@ -114,7 +127,7 @@ def timeline(db, f):
 
 
 def cameras(db, f):
-    w, a = where({k: v for k, v in (f or {}).items() if k != "camera"})
+    w, a = where({k: v for k, v in (f or {}).items() if k != "camera"}, db)
     return [dict(r) for r in db.all(
         f"SELECT camera, COUNT(*) n FROM files WHERE {w} GROUP BY camera ORDER BY n DESC LIMIT 40", a)]
 
@@ -133,7 +146,7 @@ def item(db, fid, f=None):
     if not root and src:
         out["offline_message"] = f"Plug in {src['name']} to open the original."
     # Neighbours in the current search and filters, for ←/→ in the viewer.
-    w, a = where(f or {})
+    w, a = where(f or {}, db)
     nxt = db.one(f"SELECT id FROM files WHERE {w} AND ({WHEN} < ? OR ({WHEN} = ? AND id < ?)) "
                  f"ORDER BY {WHEN} DESC, id DESC LIMIT 1", [*a, r["taken"] or "", r["taken"] or "", r["id"]])
     prv = db.one(f"SELECT id FROM files WHERE {w} AND ({WHEN} > ? OR ({WHEN} = ? AND id > ?)) "

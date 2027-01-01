@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS files(
   copies INTEGER NOT NULL DEFAULT 1, is_extra INTEGER NOT NULL DEFAULT 0,
   safe_extra INTEGER NOT NULL DEFAULT 0, keeper INTEGER,
   phash TEXT, similar INTEGER,
+  city TEXT, region TEXT, country TEXT, labels TEXT, ocr TEXT,
   UNIQUE(source, rel));
 CREATE INDEX IF NOT EXISTS f_full ON files(full);
 CREATE INDEX IF NOT EXISTS f_quick ON files(quick);
@@ -45,6 +46,16 @@ CREATE INDEX IF NOT EXISTS t_status ON trash(status);
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, drive TEXT NOT NULL,
   path TEXT NOT NULL, size INTEGER NOT NULL, detail TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vision(
+  file INTEGER PRIMARY KEY, quick TEXT, labels TEXT NOT NULL DEFAULT '[]',
+  ocr TEXT NOT NULL DEFAULT '', at TEXT);
+CREATE TABLE IF NOT EXISTS places(
+  file INTEGER PRIMARY KEY, city TEXT, region TEXT, country TEXT, cc TEXT);
+CREATE TABLE IF NOT EXISTS clip(
+  file INTEGER PRIMARY KEY, quick TEXT, dim INTEGER NOT NULL, embedding BLOB NOT NULL);
+CREATE VIRTUAL TABLE IF NOT EXISTS smart_fts USING fts5(
+  name, camera, taken, place, labels, ocr, tokenize='porter unicode61');
 """
 
 
@@ -63,7 +74,9 @@ class DB:
         have = {r["name"] for r in self.con.execute("PRAGMA table_info(files)")}
         for col, kind in (("camera", "TEXT"), ("lat", "REAL"), ("lon", "REAL"),
                           ("meta", "INTEGER NOT NULL DEFAULT 0"),
-                          ("phash", "TEXT"), ("similar", "INTEGER")):
+                          ("phash", "TEXT"), ("similar", "INTEGER"),
+                          ("city", "TEXT"), ("region", "TEXT"), ("country", "TEXT"),
+                          ("labels", "TEXT"), ("ocr", "TEXT")):
             if col not in have:
                 self.con.execute(f"ALTER TABLE files ADD COLUMN {col} {kind}")
         # Indexes and tables added after the first release. Safe on an index from either later version.
@@ -71,7 +84,27 @@ class DB:
         self.con.execute("CREATE INDEX IF NOT EXISTS f_taken ON files(taken)")
         self.con.execute("CREATE INDEX IF NOT EXISTS f_camera ON files(camera)")
         self.con.execute("CREATE TABLE IF NOT EXISTS similar_keepers(grp INTEGER PRIMARY KEY, file INTEGER NOT NULL)")
+        self.con.executescript("""
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vision(
+  file INTEGER PRIMARY KEY, quick TEXT, labels TEXT NOT NULL DEFAULT '[]',
+  ocr TEXT NOT NULL DEFAULT '', at TEXT);
+CREATE TABLE IF NOT EXISTS places(
+  file INTEGER PRIMARY KEY, city TEXT, region TEXT, country TEXT, cc TEXT);
+CREATE TABLE IF NOT EXISTS clip(
+  file INTEGER PRIMARY KEY, quick TEXT, dim INTEGER NOT NULL, embedding BLOB NOT NULL);
+CREATE VIRTUAL TABLE IF NOT EXISTS smart_fts USING fts5(
+  name, camera, taken, place, labels, ocr, tokenize='porter unicode61');
+""")
         self.rev = 0  # bumped whenever the index or a decision changes
+
+    def setting(self, key, default=None):
+        r = self.one("SELECT value FROM settings WHERE key=?", (key,))
+        return r["value"] if r else default
+
+    def set_setting(self, key, value):
+        self.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (key, str(value)))
 
     def __enter__(self):
         """`with db:` is one transaction (nested uses join the outer one)."""

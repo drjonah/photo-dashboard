@@ -272,7 +272,10 @@ function main() {
   v.html = () => {
     if (!state.drives.length) return `<div class="empty" style="min-height:60vh;justify-content:center"><h1>Add a drive to start</h1><p>Reading a drive never changes anything on it.</p><button class="btn blue" type="button" data-do="add">Add a drive</button><div style="width:min(520px,100%);text-align:left">${addPanel()}</div></div>`;
     const used = Object.values(ui.filter).filter(Boolean).length;
-    return `${ui.mode === 'one' ? '' : driveStrip()}<div class="row between" style="gap:12px 24px"><nav class="piles">${ui.mode === 'one' ? '<button class="btn" type="button" data-do="back">Back <kbd>Esc</kbd></button>' : ''}<a class="pile" href="#/library">Library <span>${n(state.library || 0)}</span></a>${PILES.map(([id, t]) => `<button type="button" class="pile ${ui.pile === id ? 'on' : ''}" aria-pressed="${ui.pile === id}" data-do="pile" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></button>`).join('')}</nav>
+    const idx = state.index || {}, clip = idx.clip || {};
+    const smart = ui.mode === 'one' ? '' : `<section class="panel"><div class="row between"><div><b>Finding photos</b><div class="small mute">${idx.running ? `${esc(idx.phase)} ${n(idx.done)} of ${n(idx.total)}` : idx.error ? esc(idx.error) : 'Labels, text in photos and place names are read on this Mac after a scan.'}</div></div><div class="row">${idx.running ? '<button class="btn" type="button" data-do="indexpause">Pause</button>' : '<button class="btn" type="button" data-do="indexstart">Read photos</button>'}</div></div>
+    <div class="row between"><div><b>Natural-language search</b><div class="small mute">${clip.enabled ? `On. Model ${esc(clip.model || '')}${clip.backend ? ', ' + esc(clip.backend) : ''}.` : `Off. Turning it on downloads about ${esc(clip.download_label || '919 MB')} once. Photos never leave this Mac.`}</div></div>${clip.enabled ? '<button class="btn" type="button" data-do="clipoff">Turn off</button>' : ui.clipAsk ? `<div class="row"><button class="btn blue" type="button" data-do="clipon">Download ${esc(clip.download_label || '919 MB')} and turn on</button><button class="btn" type="button" data-do="clipcancel">Cancel</button></div>` : '<button class="btn" type="button" data-do="clipask">Turn on</button>'}</div></section>`;
+    return `${ui.mode === 'one' ? '' : driveStrip()}${smart}<div class="row between" style="gap:12px 24px"><nav class="piles">${ui.mode === 'one' ? '<button class="btn" type="button" data-do="back">Back <kbd>Esc</kbd></button>' : ''}<a class="pile" href="#/library">Library <span>${n(state.library || 0)}</span></a>${PILES.map(([id, t]) => `<button type="button" class="pile ${ui.pile === id ? 'on' : ''}" aria-pressed="${ui.pile === id}" data-do="pile" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></button>`).join('')}</nav>
     <div class="row">${ui.mode === 'folders' ? '' : `<select data-change="sort" aria-label="Sort">${opts([['big', 'Biggest first'], ['new', 'Newest first'], ['old', 'Oldest first']], ui.sort)}</select><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button>`}<span class="seg">${MODES[ui.pile].map(([m, t]) => `<button class="btn ${ui.mode === m ? 'on' : ''}" type="button" data-do="mode" data-mode="${m}">${t}</button>`).join('')}</span></div></div>
     ${ui.mode === 'folders' ? '' : filters()}${{ one, folders, map }[ui.mode]?.() ?? (ui.pile === 'dup' || ui.pile === 'sim' ? sets() : grid())}`;
   };
@@ -346,6 +349,12 @@ function main() {
     set(el) { ui.filter[el.name] = el.value; return clean(); },
     clear() { ui.filter = {}; ui.only = []; return clean(); },
     streets() { ui.streets = !ui.streets; save(); v.map.draw(); },
+    async indexpause() { await call('index/pause', {}); await refresh(); },
+    async indexstart() { await call('index/start', {}); await refresh(); },
+    clipask() { ui.clipAsk = true; paint(); },
+    clipcancel() { ui.clipAsk = false; paint(); },
+    async clipon() { ui.clipAsk = false; await call('clip/enable', {}); await refresh(); },
+    async clipoff() { await call('clip/disable', {}); await refresh(); },
   };
   v.key = async (e) => {
     const k = e.key, a = v.acts;
@@ -422,7 +431,7 @@ function log() {
 
 // ---- library, search, viewer ----
 let looking = null, zoom = 1, panX = 0, panY = 0, dragPan = null;
-const libTile = (it) => `<div class="tile ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>`;
+const libTile = (it) => `<div class="hit"><div class="tile ${offline(it) ? 'off' : ''}" data-id="${it.id}"><button type="button" data-do="look" aria-label="${esc(it.name)}, ${esc(day(it.taken))}" title="${esc(label(it))}, ${size(it.size)}">${img(it)}</button>${it.kind === 'video' ? `<span class="tag">${clock(it.duration || 0)}</span>` : ''}${it.alike ? '<span class="simbadge">Similar</span>' : ''}${offline(it) ? '<span class="offbadge">Unplugged</span>' : ''}</div>${it.why?.length ? `<div class="why">${it.why.map(esc).join(' · ')}</div>` : ''}</div>`;
 
 function libraryView() {
   const v = { timeline: { years: [], total: 0 }, days: {}, cameras: [], io: null };
@@ -451,7 +460,10 @@ function libraryView() {
       return `<section class="dayblock" id="day-${esc(d.day)}" data-day="${esc(d.day)}"><h3>${esc(dayName(d.day))} · ${some(d.count, 'item')}</h3><div class="grid" style="min-height:${items ? '0' : rows * 156}px">${items ? items.map(libTile).join('') : ''}</div></section>`;
     }).join('')}</section>`).join('')}</section>`).join('')}</div>
     <nav class="scrub" aria-label="Jump to a date">${years.map((y) => `<b>${esc(y.year)}</b>${y.months.map((m) => `<button type="button" data-do="jump" data-to="month-${esc(m.month)}">${month(m.month).replace(' ' + y.year, '')} <span class="mute">${n(m.count)}</span></button>`).join('')}`).join('')}</nav></div>`;
-    return `${driveStrip()}<div class="row between"><nav class="piles"><a class="pile on" href="#/library">Library <span>${n(v.timeline.total)}</span></a>${PILES.map(([id, t]) => `<a class="pile" href="#/" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></a>`).join('')}</nav>
+    const idx = state.index || {}, clip = idx.clip || {};
+    const smart = `<section class="panel"><div class="row between"><div><b>Finding photos</b><div class="small mute">${idx.running ? `${esc(idx.phase)} ${n(idx.done)} of ${n(idx.total)}` : idx.error ? esc(idx.error) : 'Labels, text in photos and place names are read on this Mac after a scan.'}</div></div><div class="row">${idx.running ? '<button class="btn" type="button" data-do="indexpause">Pause</button>' : '<button class="btn" type="button" data-do="indexstart">Read photos</button>'}</div></div>
+    <div class="row between"><div><b>Natural-language search</b><div class="small mute">${clip.enabled ? `On. Model ${esc(clip.model || '')}${clip.backend ? ', ' + esc(clip.backend) : ''}.` : `Off. Turning it on downloads about ${esc(clip.download_label || '919 MB')} once. Photos never leave this Mac.`}</div></div>${clip.enabled ? '<button class="btn" type="button" data-do="clipoff">Turn off</button>' : ui.clipAsk ? `<div class="row"><button class="btn blue" type="button" data-do="clipon">Download ${esc(clip.download_label || '919 MB')} and turn on</button><button class="btn" type="button" data-do="clipcancel">Cancel</button></div>` : '<button class="btn" type="button" data-do="clipask">Turn on</button>'}</div></section>`;
+    return `${driveStrip()}${smart}<div class="row between"><nav class="piles"><a class="pile on" href="#/library">Library <span>${n(v.timeline.total)}</span></a>${PILES.map(([id, t]) => `<a class="pile" href="#/" data-pile="${id}">${t} <span>${n(state.piles[id].count)}</span></a>`).join('')}</nav>
     <div class="row"><button class="btn ${ui.showFilters ? 'on' : ''}" type="button" data-do="filters" aria-expanded="${ui.showFilters}">Filters${used ? ` (${used})` : ''}</button></div></div>
     ${filters()}${ui.q ? `<p class="mute">Results for “${esc(ui.q)}” · ${some(v.timeline.total, 'item')}</p>` : `<p class="mute">${some(v.timeline.total, 'item')}${ui.only.length === 1 ? ` on ${esc(drive(ui.only[0]).name)}` : ` across ${some(state.drives.length, 'drive')}`}</p>`}${body}`;
   };
@@ -478,6 +490,12 @@ function libraryView() {
     set(el) { ui.filter[el.name] = el.value; return clean(); },
     clear() { ui.filter = {}; ui.only = []; ui.q = ''; $('#q').value = ''; return clean(); },
     only(el) { const id = idOf(el); ui.only = ui.only.includes(id) ? ui.only.filter((x) => x !== id) : [...ui.only, id]; return clean(); },
+    async indexpause() { await call('index/pause', {}); await refresh(); },
+    async indexstart() { await call('index/start', {}); await refresh(); },
+    clipask() { ui.clipAsk = true; paint(); },
+    clipcancel() { ui.clipAsk = false; paint(); },
+    async clipon() { ui.clipAsk = false; await call('clip/enable', {}); await refresh(); },
+    async clipoff() { await call('clip/disable', {}); await refresh(); },
   };
   v.key = async (e) => { if (e.key === 'Escape' && (ui.q || Object.values(ui.filter).some(Boolean))) { ui.filter = {}; ui.q = ''; $('#q').value = ''; return clean(); } };
   return v;
@@ -571,6 +589,9 @@ function paint() {
   if (focus) (focus[1] ? $(`[data-id="${focus[1]}"] [data-do="${focus[0]}"], [data-id="${focus[1]}"][data-do="${focus[0]}"]`, app) : $(`[data-do="${focus[0]}"]`, app))?.focus({ preventScroll: true });
   const m = state.piles.marked, t = state.trash.count;
   $('#trash').textContent = m.count ? `To Delete ${n(m.count)}` : t ? `To Delete (${n(t)} moved)` : 'To Delete'; $('#undo').hidden = !state.can_undo;
+  const idx = state.index;
+  if (idx?.running) $('#status').textContent = `${idx.phase}${idx.total ? ` ${n(idx.done)} of ${n(idx.total)}` : ''}`;
+  else if (state.clip_job && !state.clip_job.finished) $('#status').textContent = state.clip_job.phase;
 }
 async function refresh() {
   const mine = ++loading, v = view, s = await call('state?' + query({ filter: filter() }));
@@ -600,7 +621,7 @@ let lastSeen = '';
 setInterval(async () => {
   if (document.hidden || dragging || !state) return;
   try {
-    const s = await call('state?' + query({ filter: filter() })), seen = JSON.stringify([s.drives.map((d) => [d.connected, d.scan, d.scan_state, d.error]), s.job, s.trash]);
+    const s = await call('state?' + query({ filter: filter() })), seen = JSON.stringify([s.drives.map((d) => [d.connected, d.scan, d.scan_state, d.error]), s.job, s.trash, s.index, s.clip_job]);
     if (seen === lastSeen) return;
     const first = !lastSeen; lastSeen = seen;
     if (!first && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) && !ui.menu) await refresh();

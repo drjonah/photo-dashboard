@@ -173,7 +173,7 @@ def regroup_similar(db):
 
 # ---- piles and filters ----------------------------------------------------
 
-def pile_sql(pile, f):
+def pile_sql(pile, f, db=None):
     where, args = [f"{ITEM} AND decision='delete'" if pile == "marked" else OPEN], []
     if pile in PILES:
         where.append(PILES[pile])
@@ -211,7 +211,13 @@ def pile_sql(pile, f):
         where.append("safe_extra=1")
     if f.get("q"):
         from . import search
-        extra, extra_args = search.clause(f["q"])
+        extra_ids = None
+        if db is not None:
+            from . import smartsearch
+            clip_on = db.setting("clip_enabled", "0") == "1"
+            kept, _err = smartsearch.clip_ids(db, f["q"], 200, clip_on, other_hits=True)
+            extra_ids = [fid for _sim, fid in kept]
+        extra, extra_args = search.clause(f["q"], extra_ids=extra_ids)
         if extra:
             where.append(extra)
             args += extra_args
@@ -221,7 +227,7 @@ def pile_sql(pile, f):
 def counts(db, f):
     out = {}
     for p in PILES:
-        w, a = pile_sql(p, f)
+        w, a = pile_sql(p, f, db)
         r = db.one(f"SELECT COUNT(*) n, COALESCE(SUM(item_size),0) b FROM files WHERE {w}", a)
         out[p] = {"count": r["n"], "bytes": r["b"]}
     r = db.one(f"SELECT COUNT(*) n, COALESCE(SUM(item_size),0) b FROM files WHERE {ITEM} AND decision='delete'")
@@ -237,10 +243,16 @@ def public(r):
 
 
 def items(db, pile, f, sort="big", offset=0, limit=120):
-    w, a = pile_sql(pile, f)
+    w, a = pile_sql(pile, f, db)
     rows = db.all(f"SELECT * FROM files WHERE {w} ORDER BY {SORTS.get(sort, SORTS['big'])} "
                   "LIMIT ? OFFSET ?", [*a, max(1, int(limit)), int(offset)])
     out = [public(r) for r in rows]
+    q = (f.get("q") or "").strip()
+    if q:
+        from . import smartsearch
+        why, _err = smartsearch.why_for(db, q, db.setting("clip_enabled", "0") == "1")
+        for o in out:
+            o["why"] = why.get(o["id"], [])
     where = {r["id"]: (r["source"], r["dir"]) for r in _by_ids(db, [r["keeper"] for r in rows])}
     for o in out:
         if o["keeper"] in where:
@@ -256,7 +268,7 @@ def cameras(db, pile):
 
 def points(db, pile, f, cell):
     """Photos on the map, grouped into squares `cell` degrees wide."""
-    w, a = pile_sql(pile, f)
+    w, a = pile_sql(pile, f, db)
     cell = max(float(cell), 1e-5)
     rows = db.all(f"SELECT AVG(lat) lat, AVG(lon) lon, COUNT(*) n, MAX(id) id FROM files WHERE {w} AND lat IS NOT NULL "
                   "GROUP BY CAST((lat+90)/? AS INT), CAST((lon+180)/? AS INT) ORDER BY n DESC LIMIT 400",
@@ -265,7 +277,7 @@ def points(db, pile, f, cell):
 
 
 def extent(db, pile, f):
-    w, a = pile_sql(pile, f)
+    w, a = pile_sql(pile, f, db)
     r = db.one(f"SELECT COUNT(*) total, COUNT(lat) n, MIN(lon) west, MIN(lat) south, MAX(lon) east, MAX(lat) north "
                f"FROM files WHERE {w}", a)
     return dict(r)
@@ -290,7 +302,7 @@ def _by_ids(db, ids):
 
 def groups(db, f, sort="big", offset=0, limit=20):
     """Sets of identical photos that still have an extra copy to decide on."""
-    w, a = pile_sql("dup", f)
+    w, a = pile_sql("dup", f, db)
     order = {"big": "MAX(item_size)*COUNT(*) DESC", "new": "MAX(taken) DESC", "old": "MIN(taken)"}[
         sort if sort in SORTS else "big"]
     keys = [r["full"] for r in db.all(
@@ -338,7 +350,7 @@ def similar_group(db, gid):
 
 def similar_groups(db, f, sort="big", offset=0, limit=20):
     """Sets of photos that look alike but are not byte-identical."""
-    w, a = pile_sql("sim", f)
+    w, a = pile_sql("sim", f, db)
     order = {"big": "MAX(item_size)*COUNT(*) DESC", "new": "MAX(taken) DESC", "old": "MIN(taken)"}[
         sort if sort in SORTS else "big"]
     keys = [r["similar"] for r in db.all(
