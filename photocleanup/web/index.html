@@ -4,19 +4,54 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="token" content="__TOKEN__">
-<title>Photo cleanup</title>
+<meta name="color-scheme" content="light dark">
+<title>Photos</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header id="top">
-<a class="logo" href="#/">Photo cleanup</a>
-<nav class="topnav"><a href="#/library" id="nav-lib">Library</a><a href="#/" id="nav-clean">Cleanup</a></nav>
-<form id="search" class="search" role="search"><input id="q" type="search" name="q" placeholder="Search photos, dates, places, albums, fav…" autocomplete="off" aria-label="Search photos"></form>
-<span id="status" role="status" aria-live="polite"></span>
-<button class="btn plain" type="button" id="undo" data-do="undo">Undo</button>
-<a class="btn plain" id="trash" href="#/review">To Delete</a>
-</header>
-<div id="app"></div>
+<div id="shell">
+  <aside id="sidebar" aria-label="Sections">
+    <a class="brand" href="#/library">Photos</a>
+    <nav class="side-nav">
+      <a href="#/library" data-nav="library">Library</a>
+      <a href="#/search" data-nav="search">Search</a>
+      <a href="#/library/events" data-nav="events">Events</a>
+      <a href="#/library/favorites" data-nav="favorites">Favorites <span class="count" id="nav-fav"></span></a>
+      <a href="#/library/albums" data-nav="albums">Albums</a>
+      <a href="#/library/onthisday" data-nav="onthisday">On this day</a>
+    </nav>
+    <div class="side-label">Clean</div>
+    <nav class="side-nav">
+      <a href="#/clean/dup" data-nav="dup">Duplicates <span class="count" id="nav-dup"></span></a>
+      <a href="#/clean/sim" data-nav="sim">Similar <span class="count" id="nav-sim"></span></a>
+      <a href="#/clean/shot" data-nav="shot">Screenshots <span class="count" id="nav-shot"></span></a>
+      <a href="#/clean/rest" data-nav="rest">Everything else <span class="count" id="nav-rest"></span></a>
+      <a href="#/review" data-nav="review" id="trash">To Delete</a>
+    </nav>
+    <div class="side-label">Mac</div>
+    <nav class="side-nav">
+      <a href="#/drives" data-nav="drives">Drives</a>
+      <a href="#/log" data-nav="log">History</a>
+      <a href="#/settings" data-nav="settings">Settings</a>
+    </nav>
+    <div class="side-foot">
+      <div id="side-progress" hidden></div>
+    </div>
+  </aside>
+  <div id="main">
+    <header id="top">
+      <h1 id="page-title">Library</h1>
+      <form id="search" class="search" role="search">
+        <input id="q" type="search" name="q" placeholder="Search photos, dates, places, albums, fav…" autocomplete="off" aria-label="Search photos">
+      </form>
+      <span id="status" role="status" aria-live="polite"></span>
+      <button class="btn quiet" type="button" id="undo" data-do="undo" hidden>Undo</button>
+    </header>
+    <div id="progress" hidden><i></i></div>
+    <div id="banner" hidden></div>
+    <div id="app"></div>
+  </div>
+</div>
 <div id="viewer" hidden></div>
 <script src="app.js"></script>
 </body>
