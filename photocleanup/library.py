@@ -12,8 +12,11 @@ ITEM = "state='ok' AND parent IS NULL AND kind!='sidecar'"
 # A similar group is photos that look alike. Exact extras stay in Duplicates.
 ALIKE = ("similar IS NOT NULL AND similar IN (SELECT similar FROM files WHERE "
          f"{ITEM} AND is_extra=0 AND similar IS NOT NULL GROUP BY similar HAVING COUNT(*)>1)")
+# Screenshots stay in Screenshots even when they look like another picture.
+# Similar is for review of lookalikes; hiding a screenshot from Screenshots
+# made JPG twins disappear from the pile people use to clear them.
 PILES = {"dup": "is_extra=1", "sim": f"is_extra=0 AND {ALIKE}",
-         "shot": f"is_extra=0 AND shot=1 AND NOT ({ALIKE})",
+         "shot": "is_extra=0 AND shot=1",
          "rest": f"is_extra=0 AND shot=0 AND NOT ({ALIKE})"}
 OPEN = f"{ITEM} AND protected=0 AND decision IS NULL"
 SORTS = {"big": "item_size DESC, id", "new": "taken DESC, id DESC", "old": "taken, id"}

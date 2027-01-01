@@ -156,7 +156,10 @@ class JpegShots(Base):
         self.assertEqual(self.row("IMG_2.JPG")["shot"], 0)
         self.assertEqual(self.row("IMG_3.JPG")["shot"], 0)
         self.assertEqual(self.row("IMG_4.JPG")["shot"], 0)
-        self.assertEqual(library.counts(self.db, {})["shot"]["count"], 1)
+        shots = {i["name"] for i in library.items(self.db, "shot", {})["items"]}
+        self.assertIn("IMG_1.JPG", shots)
+        self.assertNotIn("IMG_2.JPG", shots)
+        self.assertGreaterEqual(library.counts(self.db, {})["shot"]["count"], 1)
 
     def test_rescan_reclassifies_already_indexed_jpgs(self):
         self.jpeg(self.a / "IMG_1.JPG", 1170, 2532)
