@@ -17,9 +17,9 @@ from pathlib import Path
 MODEL_ID = "clip-vit-base-patch32"
 HF = "https://huggingface.co/mlx-community/clip-vit-base-patch32/resolve/main"
 FILES = ("config.json", "merges.txt", "vocab.json", "preprocessor_config.json", "weights.npz")
-# Shown before any download. Weights are ~605 MB; packages add a little more.
+# Shown before any download. Measured on this Mac: model files ~607 MB, packages ~312 MB.
 WEIGHTS_BYTES = 607_000_000
-PACKAGES_BYTES = 80_000_000
+PACKAGES_BYTES = 312_000_000
 EMBED_DIM = 512
 
 _lock = threading.Lock()

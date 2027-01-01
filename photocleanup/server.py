@@ -276,7 +276,7 @@ class App:
             return [dict(r) for r in self.db.all("SELECT * FROM log ORDER BY id DESC LIMIT 500")]
         if path == "search":
             clip_on = self.db.setting("clip_enabled", "0") == "1"
-            return smartsearch.search(self.db, q.get("q", ""), q.get("limit", 120), clip_on)
+            return smartsearch.search(self.db, q.get("q", ""), int(q.get("limit") or 120), clip_on)
         if path == "index":
             return self.indexer.status()
         raise KeyError(path)

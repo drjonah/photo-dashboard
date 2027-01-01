@@ -124,6 +124,11 @@ class SmartIndex(unittest.TestCase):
              mock.patch.object(clipsearch, "embed_text", return_value=[0.9, 0.1]):
             off = smartsearch.search(self.db, "kid on a beach at sunset", clip_on=False)
         self.assertFalse(any(any(w.startswith("looks like") for w in i["why"]) for i in off["items"]))
+        with mock.patch.object(clipsearch, "ready", return_value=True), \
+             mock.patch.object(clipsearch, "embed_text", return_value=[0.9, 0.1]):
+            as_text = smartsearch.search(self.db, "kid on a beach at sunset", "200", clip_on=True)
+        self.assertEqual(as_text["items"][0]["name"], "a.jpg")
+        self.assertNotIn("clip_error", as_text)
 
     def test_unchanged_files_are_skipped(self):
         self.add_photo("x.jpg")

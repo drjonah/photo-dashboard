@@ -56,6 +56,7 @@ class Indexer:
         self.clip_on = db.setting("clip_enabled", "0") == "1"
         self.vision_s = self.clip_s = 0.0
         self.vision_n = self.clip_n = 0
+        self.again = False
 
     def status(self):
         running = bool(self.thread and self.thread.is_alive())
@@ -68,26 +69,39 @@ class Indexer:
     def start(self):
         with self.lock:
             if self.thread and self.thread.is_alive():
+                self.again = True  # a scan finished while we were already reading
                 return
             self.stop.clear()
             self.error = None
+            self.again = False
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
 
     def pause(self):
         self.stop.set()
 
+    def _pending(self):
+        if self._todo_places() or self._todo_vision():
+            return True
+        return bool(self.clip_on and clipsearch.ready(self.db.home) and self._todo_clip())
+
     def run(self):
         try:
-            drop_orphans(self.db)
-            self._places()
-            if self.stop.is_set():
-                return
-            self._vision()
-            if self.stop.is_set():
-                return
-            if self.clip_on and clipsearch.ready(self.db.home):
-                self._clip()
+            while not self.stop.is_set():
+                self.again = False
+                drop_orphans(self.db)
+                self._places()
+                if self.stop.is_set():
+                    return
+                self._vision()
+                if self.stop.is_set():
+                    return
+                if self.clip_on and clipsearch.ready(self.db.home):
+                    self._clip()
+                if self.stop.is_set():
+                    return
+                if not self.again and not self._pending():
+                    break
             if not self.stop.is_set():
                 self.phase = "Idle"
         except Exception as e:

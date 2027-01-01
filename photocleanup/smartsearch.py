@@ -3,7 +3,6 @@ import json
 import re
 
 from . import clipsearch, library
-from .indexer import labels_text
 
 ITEM = library.ITEM
 FTS_SAFE = re.compile(r"[^\w\s]+", re.UNICODE)
@@ -26,7 +25,7 @@ def _why_text(ocr, q):
     low, needle = (ocr or "").lower(), q.lower()
     if needle in low:
         i = low.index(needle)
-        snippet = ocr[max(0, i - 12):i + len(q) + 12].strip()
+        snippet = " ".join(ocr[max(0, i - 12):i + len(q) + 12].split())
         return f"text: '{snippet}'"
     for t in _tokens(q):
         if t.lower() in low:
@@ -38,6 +37,10 @@ def search(db, q, limit=120, clip_on=False):
     q = (q or "").strip()
     if not q:
         return {"items": [], "total": 0, "query": q}
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 120
     like = f"%{q}%"
     hits = {}
 
@@ -95,11 +98,10 @@ def search(db, q, limit=120, clip_on=False):
                     row = by_id[fid]
                     ocr = row["ocr"] or ""
                     add(fid, 60, _why_text(ocr, q) if ocr else "text match")
-                elif fid in by_id:
-                    add(fid, 40, "text match")
         except Exception:
             pass
 
+    clip_error = None
     if clip_on and clipsearch.ready(db.home):
         try:
             qv = clipsearch.embed_text(db.home, q)
@@ -110,14 +112,17 @@ def search(db, q, limit=120, clip_on=False):
                 sim = clipsearch.cosine(qv, clipsearch.unpack(r["embedding"]))
                 scored.append((sim, r["file"]))
             scored.sort(reverse=True)
-            # Keep photos that actually look like the query. 0.22 is a conservative CLIP ViT-B/32 cut.
-            kept = [(s, i) for s, i in scored if s >= 0.22][: max(limit, 40)]
-            if not kept:
+            # Keep photos that actually look like the query. 0.27 keeps the sample beach photo first
+            # without pulling in unrelated abstracts.
+            kept = [(s, i) for s, i in scored if s >= 0.27][: max(limit, 40)]
+            # Only fall back to the nearest photos when nothing else matched, so a city
+            # search does not fill up with unrelated pictures.
+            if not kept and not hits:
                 kept = scored[: min(12, len(scored))]
             for sim, fid in kept:
                 add(fid, 30 + sim * 50, f"looks like this ({sim:.2f})")
-        except Exception:
-            pass
+        except Exception as e:
+            clip_error = str(e) or type(e).__name__
 
     ranked = sorted(hits.items(), key=lambda kv: (-kv[1]["score"], kv[0]))
     items = []
@@ -131,4 +136,7 @@ def search(db, q, limit=120, clip_on=False):
         if r["city"] or r["country"]:
             item["place"] = ", ".join(x for x in (r["city"], r["region"], r["country"]) if x)
         items.append(item)
-    return {"items": items, "total": len(ranked), "query": q}
+    out = {"items": items, "total": len(ranked), "query": q}
+    if clip_error:
+        out["clip_error"] = clip_error
+    return out

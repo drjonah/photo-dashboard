@@ -423,9 +423,9 @@ function review() {
 }
 
 function searchView(q) {
-  const v = { items: [], total: 0, q };
-  v.load = async () => { const r = await call('search?' + query({ q: v.q, limit: 200 })); v.items = r.items; v.total = r.total; };
-  v.html = () => `<div class="row between"><div><a class="small b" href="#/">Back</a><h1>Search</h1><p class="mute">${v.total ? some(v.total, 'match', 'matches') : 'Nothing matches'} for “${esc(v.q)}”</p></div></div>
+  const v = { items: [], total: 0, q, clip_error: null };
+  v.load = async () => { const r = await call('search?' + query({ q: v.q, limit: 200 })); v.items = r.items; v.total = r.total; v.clip_error = r.clip_error || null; };
+  v.html = () => `<div class="row between"><div><a class="small b" href="#/">Back</a><h1>Search</h1><p class="mute">${v.total ? some(v.total, 'match', 'matches') : 'Nothing matches'} for “${esc(v.q)}”</p>${v.clip_error ? `<p class="mute">Natural-language search could not run: ${esc(v.clip_error)}</p>` : ''}</div></div>
     ${v.items.length ? `<div class="grid">${v.items.map((i) => `<div class="hit"><div class="tile" data-id="${i.id}"><button type="button" data-do="open" aria-label="${esc(i.name)}">${img(i)}</button></div><div class="why">${(i.why || []).map(esc).join(' · ')}</div></div>`).join('')}</div>` : '<div class="empty"><h2>Nothing matches</h2></div>'}`;
   v.acts = { open(el) { window.open('/preview/' + idOf(el), '_blank'); } };
   return v;
