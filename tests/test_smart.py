@@ -159,6 +159,7 @@ class SmartIndex(unittest.TestCase):
         self.assertEqual(len(self.app.indexer._todo_vision()), 1)
 
 
+@unittest.skipUnless(vision.available(), "Apple Vision helper needs swiftc")
 class VisionHelper(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
