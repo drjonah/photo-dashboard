@@ -12,6 +12,7 @@ export function ZoomPhoto({ id, ratio, color, view, onView, fill }: { id: number
   const [loaded, setLoaded] = useState(0);
   const [none, setNone] = useState(false);
   const drag = useRef<{ x: number; y: number; from: View; moved: boolean } | null>(null);
+  const tapped = useRef(-1000);
   useLayoutEffect(() => {
     const el = box.current!;
     const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
@@ -92,7 +93,11 @@ export function ZoomPhoto({ id, ratio, color, view, onView, fill }: { id: number
       onPointerUp={(e) => {
         const d = drag.current;
         drag.current = null;
-        if (d && !d.moved) view.k > 1 ? onView(FIT) : zoom(2.5, e.clientX, e.clientY);
+        if (!d || d.moved) return;
+        // A double click is one click here, or its second half would undo the first.
+        const again = e.timeStamp - tapped.current < 350;
+        tapped.current = e.timeStamp;
+        if (!again) view.k > 1 ? onView(FIT) : zoom(2.5, e.clientX, e.clientY);
       }}
       onPointerCancel={() => (drag.current = null)}
     >

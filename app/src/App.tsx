@@ -79,7 +79,7 @@ function Sidebar({ at }: { at: Route }) {
   );
   return (
     <nav className="side">
-      <div className="brand" data-tauri-drag-region><Mark size={19} /><b data-tauri-drag-region>Lumen</b>{s.sample && <small data-tauri-drag-region>Sample</small>}</div>
+      <div className="brand" data-tauri-drag-region><Mark size={19} /><b data-tauri-drag-region>Lumen</b></div>
       <div className="links">
         {link("library", "library", "Library", s.library)}
         {link("map", "map", "Map")}

@@ -16,6 +16,7 @@ export function Drives() {
     <Page title="Drives" actions={<button className="btn" onClick={() => go("log")}><Icon name="calendar" size={15} />Activity</button>}>
       <div className="list drives">
         {!drives.length && <p className="lede">Add a drive or a folder with photos. Lumen reads it and changes nothing until you say so.</p>}
+        {s?.sample && <p className="lede">These are made-up photos for trying Lumen out. Nothing here is yours.</p>}
         <Order drives={drives} />
         {drives.length > 1 && <p className="muted">When a photo is on more than one drive, the highest one here keeps it. Hold and drag to reorder.</p>}
         <div className="adds">
@@ -65,8 +66,9 @@ function Order({ drives }: { drives: Drive[] }) {
       el.setPointerCapture(e.pointerId);
       setDrag({ id: list[from].id, dy: 0, to: from });
     };
-    const grip = !!(e.target as HTMLElement).closest(".grip");
-    const t = setTimeout(begin, grip ? 0 : 220);
+    // The handle drags at once. Anywhere else has to be held first.
+    if ((e.target as HTMLElement).closest(".grip")) return begin();
+    const t = setTimeout(begin, 220);
     const stop = () => {
       clearTimeout(t);
       removeEventListener("pointermove", early);

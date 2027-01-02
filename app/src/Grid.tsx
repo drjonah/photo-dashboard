@@ -52,7 +52,9 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
   plain?: boolean;
 }) {
   const [box, { w: full, h: tall }] = useSize<HTMLDivElement>();
-  const width = Math.max(0, full - 48);
+  // A long library gets its years down the side, in a margin of their own.
+  const long = byDay && grid.ids.length > 80;
+  const width = Math.max(0, full - 24 - (long ? 60 : 24));
   const plan = useMemo(() => layOut(grid, width, size, byDay), [grid, width, size, byDay]);
   const [top, setTop] = useState(0);
   const [fast, setFast] = useState(false);
@@ -211,7 +213,7 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
   const heads = plan.heads.filter((h) => h.y > top - 400 && h.y < top + tall + 400);
 
   return (
-    <div className={`grid-wrap${plain ? " plain" : ""}`}>
+    <div className={`grid-wrap${plain ? " plain" : ""}${long ? " long" : ""}`}>
       <div className="grid-scroll" ref={box} onScroll={onScroll} tabIndex={-1}>
         <div className="grid-in" style={{ height: plan.height + 32, width }}>
           {heads.map((h) => (
@@ -223,7 +225,7 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
           {tiles}
         </div>
       </div>
-      {byDay && plan.height > tall * 2.5 && <Scrubber heads={plan.heads} height={plan.height} tall={tall} top={top} onJump={(y) => box.current && (box.current.scrollTop = y)} />}
+      {long && plan.height > tall && <Scrubber heads={plan.heads} height={plan.height} tall={tall} top={top} onJump={(y) => box.current && (box.current.scrollTop = y)} />}
     </div>
   );
 }

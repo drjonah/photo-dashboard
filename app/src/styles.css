@@ -53,8 +53,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; heigh
 @keyframes late { to { opacity: 1; } }
 
 .side { background: var(--side); border-right: 1px solid #1f1f1f; display: flex; flex-direction: column; min-height: 0; }
-.brand { height: 52px; padding: 2px 8px 0 84px; display: flex; align-items: center; gap: 6px; font-size: 14px; flex: none; }
-.brand small { font-size: 10.5px; padding: 1px 5px; border-radius: 5px; background: var(--up2); }
+/* The window buttons sit on the left of this, on the same line as the page's title. */
+.brand { height: 52px; padding: 0 8px 0 86px; display: flex; align-items: center; gap: 7px; font-size: 14px; flex: none; }
 .links { padding: 6px 10px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
 .links button { display: flex; align-items: center; gap: 10px; height: 31px; padding: 0 9px; border-radius: 7px; color: #cfcdc9; }
 .links button span { flex: 1; white-space: nowrap; }
@@ -69,7 +69,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; heigh
 .top { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px 0 24px; flex: none; }
 .top h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .top h1 .icon-btn { margin-left: -8px; }
-.top-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 3px; font-variant-numeric: tabular-nums; }
+.top-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 4px; line-height: 1; font-variant-numeric: tabular-nums; }
 .tools { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 20px 8px 24px; flex: none; }
 .tools.picked { background: var(--accent-soft); border-radius: 10px; margin: 0 16px 8px; padding: 0 8px; min-height: 36px; gap: 6px; }
 .tools.picked .btn { background: rgba(0, 0, 0, 0.25); border-color: transparent; }
@@ -186,10 +186,12 @@ input.editable { background: #181818; border: 0; outline: 2px solid var(--accent
 .tile-marks .good { background: #2f6b3f; }
 .tile-time { position: absolute; right: 6px; top: 6px; pointer-events: none; }
 
-.scrub { position: absolute; top: 6px; right: 10px; bottom: 6px; width: 46px; opacity: 0; transition: opacity 0.2s; touch-action: none; }
-.grid-wrap:hover .scrub, .scrub.drag { opacity: 1; }
-.scrub span { position: absolute; right: 8px; transform: translateY(-50%); font-size: 11px; color: #fff; text-shadow: 0 0 4px #000, 0 0 2px #000; font-variant-numeric: tabular-nums; pointer-events: none; }
-.scrub i { position: absolute; right: 2px; width: 30px; height: 2px; background: var(--accent); border-radius: 2px; pointer-events: none; }
+.long .grid-scroll { scrollbar-width: none; }
+.long .grid-scroll::-webkit-scrollbar { display: none; }
+.scrub { position: absolute; top: 10px; right: 4px; bottom: 10px; width: 48px; touch-action: none; }
+.scrub span { position: absolute; right: 12px; transform: translateY(-50%); font-size: 11px; color: var(--faint); transition: color 0.15s; font-variant-numeric: tabular-nums; pointer-events: none; }
+.scrub:hover span, .scrub.drag span { color: var(--ink); }
+.scrub i { position: absolute; right: 0; width: 7px; height: 2px; background: var(--accent); border-radius: 2px; pointer-events: none; }
 .scrub b { position: absolute; right: 46px; transform: translateY(-50%); white-space: nowrap; padding: 4px 9px; border-radius: 7px; background: #2b2b2b; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); pointer-events: none; }
 
 /* ---- one photo ---- */
