@@ -26,6 +26,8 @@ All changes to files on drives are in [`mover.rs`](../crates/lumen-core/src/move
 
 Of similar photos, Lumen picks the one to keep by picture quality, clear faces and sharpness, as measured by macOS 15 or later. Suggested holds photos that look weak or only practical. It never stages anything by itself, and it leaves out favorites, album photos and photos where it sees people. Each suggestion says what it is based on.
 
+**Compare faces** on the Similar page shows everyone's face side by side, a row for each person, and points out closed eyes. It finds faces with the Mac's own face detection and needs no download. Closed eyes don't change which photo is suggested.
+
 Search understands file names, folders, cameras, places, dates, what is in the picture, and text in it: `beach`, `tokyo april 2024`, `receipt`. Filters, the map, trips, favorites, albums and On this day use the same index.
 
 Search by description finds `a dog on the beach` by what photos look like. It is off until you turn it on in Settings. It then downloads a 606 MB model from Hugging Face once ([CLIP ViT-B/32 by LAION](https://huggingface.co/laion/CLIP-ViT-B-32-DataComp.XL-s13B-b90K), MIT license) and keeps 300 MB of it. Nothing about your photos is sent. With it on, Suggested also learns from what you keep and delete, once there are at least 200 choices and it has proved right on them. To keep learning from photos that are gone, it keeps a list of 512 numbers for each, never the picture.

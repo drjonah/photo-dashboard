@@ -9,7 +9,7 @@
 ## Features
 
 - **Duplicates:** finds exact copies, on one drive or across several
-- **Similar photos:** groups near-identical shots and picks the best one to keep
+- **Similar photos:** groups near-identical shots, picks the best one to keep, and compares faces side by side
 - **Screenshots:** collects them in one place
 - **Search:** by place, date, camera, or what is in the picture
 - **People:** groups photos by face (optional, 39 MB download)

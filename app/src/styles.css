@@ -96,6 +96,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; heigh
 .btn.danger { background: #c9402f; border-color: #c9402f; color: #fff; font-weight: 600; }
 .btn.danger:hover:not(:disabled) { background: #dc4b39; }
 .btn.del svg { color: var(--bad); }
+.btn.on { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
 .btn.del.on { background: #5a2019; border-color: #7a2c22; }
 .btn.del.on svg { color: #fff; }
 .btn.keep svg { color: var(--good); }
@@ -289,6 +290,7 @@ figcaption > span { flex: 1; min-width: 0; }
 figcaption b, figcaption small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
 figcaption em { font-style: normal; }
 figcaption em.best { color: var(--good); }
+figcaption em.shut { color: var(--accent); }
 figure.gone b { color: var(--bad); }
 .one-group { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 24px; }
 .big-group { flex: 1; min-height: 0; border: 0; padding-top: 6px; }
@@ -299,6 +301,17 @@ figure.gone b { color: var(--bad); }
 .big-group .alike-pic img { object-fit: contain; }
 .big-group figure.kept .alike-pic { box-shadow: none; }
 .big-group figure.kept b { color: var(--good); }
+.alike-row.close { padding-bottom: 10px; }
+.alike-row.close figure { flex: 0 1 190px; min-width: 130px; display: block; }
+.big-group .alike-row.close { overflow: auto; }
+/* As large as the window allows with everyone in it. */
+.big-group .alike-row.close figure { flex-basis: clamp(170px, calc((100vh - 300px) / var(--rows) - 8px), 560px); }
+.face { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 1; margin-bottom: 8px; border-radius: 5px; overflow: hidden; background: var(--up); }
+.face.none { color: var(--faint); font-size: 12px; }
+.face img { width: 100%; height: 100%; object-fit: cover; }
+.face span { position: absolute; left: 7px; bottom: 7px; padding: 2px 8px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; font-weight: 600; }
+figure.gone .face img { opacity: 0.3; filter: saturate(0.4); }
+.close figcaption { position: sticky; bottom: -10px; background: var(--bg); padding-bottom: 6px; }
 .copies.big-group { grid-template-columns: minmax(0, 1.3fr) minmax(360px, 1fr); align-items: center; }
 .copies.big-group .copies-pic { max-height: 64vh !important; }
 .copies.big-group .copies-pic img { object-fit: contain; }

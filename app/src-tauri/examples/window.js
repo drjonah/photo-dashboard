@@ -81,6 +81,9 @@
       await open(page);
       say(await until(() => (what.endsWith("img") ? painted(what) > 0 : one(what))), `${page} shows`, one("main h1, main header")?.textContent.slice(0, 60));
     }
+    await open("sim");
+    (await until(() => all(".alike-group").find((g) => g.querySelector(".shut"))))?.querySelector("[aria-pressed]").click();
+    say(await until(() => painted(".face img") === 9 && all(".face span").length === 3), "faces are compared, and closed eyes pointed out", { faces: painted(".face img"), closed: all(".face span").length });
     const auto = () => one('[aria-label="Play videos when they open"]');
     await open("settings");
     (await until(auto))?.click();

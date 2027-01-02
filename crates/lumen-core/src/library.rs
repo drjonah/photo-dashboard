@@ -543,6 +543,8 @@ pub fn similar_group(db: &Db, gid: i64) -> Result<Value> {
         let quality = recommend::for_rows(c, &rows)?;
         let shots = recommend::Shots::compare(&rows, &quality);
         let small = recommend::small(&rows);
+        let eyes = crate::closeup::closed_eyes(c, &rows)?;
+        let closed = |id: i64| eyes.as_ref().and_then(|e| e.1.get(&id)).copied().unwrap_or(0);
         let rank = |m: &FileRow| {
             let px = m.width.unwrap_or(0) * m.height.unwrap_or(0);
             (
@@ -570,11 +572,12 @@ pub fn similar_group(db: &Db, gid: i64) -> Result<Value> {
                 o["is_extra"] = json!(if r.id != keep.id { 1 } else { 0 });
                 o["reason"] = json!(why.get(&r.id));
                 o["safe_extra"] = json!(0);
+                o["closed"] = json!(closed(r.id));
                 o
             })
             .collect();
         items.sort_by_key(|o| (o["id"] != keep.id, o["rel"].as_str().unwrap_or("").to_string()));
-        Ok(json!({"key": format!("s:{gid}"), "items": items, "similar": true}))
+        Ok(json!({"key": format!("s:{gid}"), "items": items, "similar": true, "faces": eyes.map(|e| e.0)}))
     })
 }
 

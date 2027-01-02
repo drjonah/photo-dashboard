@@ -151,6 +151,28 @@ pub struct Found {
     pub points: [Point; 5],
     /// How clear it is, from 0 to 1.
     pub clear: f64,
+    /// How far each eye is open: its height as a share of its width.
+    pub open: [f64; 2],
+}
+
+/// Whether faces can be found on this system.
+pub const FINDS_FACES: bool = cfg!(target_os = "macos");
+
+/// Only where the faces in a photo are. None are found in a file that isn't a picture.
+pub fn find(path: &Path) -> Result<Vec<Found>> {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| match crate::decode::mac::photo(path, 2048) {
+        Some(image) => find_faces(&image),
+        None => {
+            std::fs::File::open(path)?;
+            Ok(vec![])
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(vec![])
+    }
 }
 
 /// The faces in a photo, with the picture they were found in. None when it can't be opened.
@@ -207,6 +229,7 @@ fn find_faces(image: &objc2_core_graphics::CGImage) -> Result<Vec<Found>> {
             .filter_map(|face| {
                 let marks = face.landmarks()?;
                 let eyes = [points(marks.leftEye()?), points(marks.rightEye()?)];
+                let open = [openness(&eyes[0]), openness(&eyes[1])];
                 let points = five(eyes, &points(marks.noseCrest()?), &points(marks.outerLips()?))?;
                 let id = face.uuid();
                 let same = rated.iter().flat_map(|r| r.iter()).find(|r| r.uuid() == id);
@@ -215,10 +238,23 @@ fn find_faces(image: &objc2_core_graphics::CGImage) -> Result<Vec<Found>> {
                     place: [b.origin.x, 1.0 - b.origin.y - b.size.height, b.size.width, b.size.height],
                     points,
                     clear: same.and_then(|r| Some(r.faceCaptureQuality()?.doubleValue())).unwrap_or(0.0),
+                    open,
                 })
             })
             .collect())
     }
+}
+
+/// How high the outline of an eye is, as a share of its width. Works whichever way it is turned.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn openness(eye: &[Point]) -> f64 {
+    let far = |a: &Point, b: &Point| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let corners = eye.iter().enumerate().flat_map(|(i, a)| eye[i + 1..].iter().map(move |b| (*a, *b))).max_by(|x, y| far(&x.0, &x.1).total_cmp(&far(&y.0, &y.1)));
+    let Some((a, b)) = corners.filter(|(a, b)| far(a, b) > 0.0) else { return 0.0 };
+    let wide = far(&a, &b);
+    let high = |p: &Point| ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / wide;
+    let (low, top) = eye.iter().map(high).fold((0.0f32, 0.0f32), |(l, t), h| (l.min(h), t.max(h)));
+    f64::from((top - low) / wide)
 }
 
 /// The five points the face model goes by, from the outlines of the eyes, nose and mouth. Works
@@ -250,6 +286,19 @@ pub fn labels_text(labels: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_eye_is_as_open_as_it_is_high_however_it_is_turned() {
+        let eye = |high: f32| [[0.0, 0.0], [10.0, -high], [20.0, -high], [30.0, 0.0], [20.0, high], [10.0, high]];
+        for turn in [0.0f32, 0.7, 3.1] {
+            let (sin, cos) = turn.sin_cos();
+            let at = |p: Point| [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos];
+            assert!((openness(&eye(4.5).map(at)) - 0.3).abs() < 0.01);
+            assert!(openness(&eye(0.0).map(at)) < 0.01);
+        }
+        assert_eq!(openness(&[]), 0.0);
+        assert_eq!(openness(&[[1.0, 1.0]; 3]), 0.0);
+    }
 
     #[test]
     fn the_parts_of_a_face_are_told_apart_whichever_way_it_is_turned() {
