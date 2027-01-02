@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, fileUrl, pic, type Item } from "./api";
 import { bytes, clock, count, date, num, place, seconds, short } from "./format";
-import { act, decide, favorite, go, lastSeen, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
+import { act, ADVANCE, AUTOPLAY, decide, favorite, go, lastSeen, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
 import { Icon, IconButton, Menu, MenuItem, useKeys } from "./ui";
 import { FIT, ZoomPhoto, type View } from "./Zoom";
 
@@ -55,6 +55,8 @@ function Open({ ids, at, next, same }: Viewing) {
   const fresh = useAsk(() => api.item(id), [id]);
   const item = fresh?.id === id ? fresh : undefined;
   const [info, setInfo] = usePref("info", true);
+  const [advance] = usePref(ADVANCE.key, ADVANCE.first);
+  const [autoplay] = usePref(AUTOPLAY.key, AUTOPLAY.first);
   const [view, setZoom] = useState<View>(FIT);
   const [playing, setPlaying] = useState(false);
   const albums = useStore(state)?.albums;
@@ -63,6 +65,11 @@ function Open({ ids, at, next, same }: Viewing) {
     setPlaying(false);
     for (const k of [at + 1, at - 1, at + 2]) if (ids[k]) new Image().src = pic(ids[k], 2048);
   }, [id, at, ids, same]);
+
+  const film = item?.kind === "video" && item.original;
+  useEffect(() => {
+    if (autoplay && film) setPlaying(true);
+  }, [id, autoplay, film]);
 
   const move = (i: number) => {
     if (i < 0 || i >= ids.length) return;
@@ -73,7 +80,7 @@ function Open({ ids, at, next, same }: Viewing) {
     if (to === "delete" && item.protected) return say("This photo is in a protected folder", "bad");
     const off = item.decision === to;
     await decide([id], off ? null : to);
-    if (next && !off) at + 1 < ids.length ? move(at + 1) : close();
+    if (!off && (advance === "always" || (advance === "piles" && next))) at + 1 < ids.length ? move(at + 1) : close();
   };
   useKeys((e) => {
     if (e.metaKey && e.key === "z") return undo(), true;

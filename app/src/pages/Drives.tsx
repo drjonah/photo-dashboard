@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Drive, type Folder, type Pulse } from "../api";
+import { api, type Drive, type Folder } from "../api";
 import { ago, bytes, count, num } from "../format";
 import { Page } from "../Page";
 import { act, go, pulse, state, useAsk, useStore } from "../store";
@@ -7,7 +7,6 @@ import { Confirm, Editable, Icon, IconButton, Menu, MenuItem } from "../ui";
 
 export function Drives() {
   const s = useStore(state);
-  const p = useStore(pulse);
   const volumes = useAsk(api.volumes, ["volumes"]);
   const drives = s?.drives ?? [];
   const free = volumes?.filter((v) => !v.added) ?? [];
@@ -25,47 +24,8 @@ export function Drives() {
           ))}
           <button className="add" onClick={() => add(null)}><Icon name="folder" /><span><b>Choose a folder</b><small>On this Mac or any drive</small></span></button>
         </div>
-        {s && drives.length > 0 && (
-          <div className="analysis">
-            <Icon name="search" />
-            <span>
-              <b>Search by what photos show</b>
-              <small>
-                {!s.analysis_left ? "Every photo has been looked at" : p?.index.paused ? `Paused, ${num(s.analysis_left)} left` : p?.index.running ? `Looking at photos on this Mac, ${num(p.index.total - p.index.done)} left` : `${num(s.analysis_left)} left. It goes on when drives aren't being read`}
-              </small>
-            </span>
-            <span className="grow" />
-            {s.analysis_left > 0 && <button className="btn" onClick={() => act(() => api.pauseIndex(!p?.index.paused))}>{p?.index.paused ? "Go on" : "Pause"}</button>}
-          </div>
-        )}
-        {s && drives.length > 0 && p && <Meaning m={p.meaning} />}
       </div>
     </Page>
-  );
-}
-
-/** Searching by what a photo looks like needs a model, which is only fetched when asked for. */
-function Meaning({ m }: { m: Pulse["meaning"] }) {
-  const use = (on: boolean) => act(() => api.useMeaning(on));
-  const say = () => {
-    if (m.ready) return "On. Describe a photo in any search, such as a dog on the beach. Suggestions learn from what you delete";
-    if (m.working) return m.got < m.size ? `Downloading, ${bytes(m.got)} of ${bytes(m.size)}` : "Almost ready";
-    if (m.error) return m.error;
-    return `Find photos by describing them, and get suggestions that learn from you. Needs a ${bytes(m.size)} download, then runs on this Mac`;
-  };
-  return (
-    <div className="analysis">
-      <Icon name="idea" />
-      <span>
-        <b>Search by description</b>
-        <small className={m.error && !m.working ? "bad" : ""}>{say()}</small>
-        {m.working && <i className="bar wide"><b style={{ width: `${(m.got / m.size) * 100}%` }} /></i>}
-      </span>
-      <span className="grow" />
-      {m.ready ? <Confirm ask="This deletes the model." yes="Turn off" onYes={() => use(false)}>Turn off</Confirm>
-        : m.working ? <button className="btn" onClick={() => use(false)}>Cancel</button>
-        : <button className="btn" onClick={() => use(true)}>{m.error ? "Try again" : "Turn on"}</button>}
-    </div>
   );
 }
 

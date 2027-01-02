@@ -46,7 +46,7 @@ Of similar photos, Lumen picks the one to keep by picture quality, clear faces a
 
 Search understands file names, folders, cameras, places, dates, what is in the picture, and text in it: `beach`, `tokyo april 2024`, `receipt`. Filters, the map, trips, favorites, albums and On this day use the same index.
 
-Search by description finds `a dog on the beach` by what photos look like. It is off until you turn it on under Drives. It then downloads a 606 MB model from Hugging Face once ([CLIP ViT-B/32 by LAION](https://huggingface.co/laion/CLIP-ViT-B-32-DataComp.XL-s13B-b90K), MIT license) and keeps 300 MB of it. Nothing about your photos is sent. With it on, Suggested also learns from what you keep and delete, once there are at least 200 choices and it has proved right on them. To keep learning from photos that are gone, it keeps a list of 512 numbers for each, never the picture.
+Search by description finds `a dog on the beach` by what photos look like. It is off until you turn it on in Settings. It then downloads a 606 MB model from Hugging Face once ([CLIP ViT-B/32 by LAION](https://huggingface.co/laion/CLIP-ViT-B-32-DataComp.XL-s13B-b90K), MIT license) and keeps 300 MB of it. Nothing about your photos is sent. With it on, Suggested also learns from what you keep and delete, once there are at least 200 choices and it has proved right on them. To keep learning from photos that are gone, it keeps a list of 512 numbers for each, never the picture.
 
 The map is drawn on this computer. Its optional street view loads tiles from openfreemap.org, and is off until you turn it on.
 
@@ -60,6 +60,7 @@ The map is drawn on this computer. Its optional street view loads tiles from ope
 | `I` | details, in the viewer |
 | `Z`, `⌘Z` | undo the last mark |
 | `Esc` | back |
+| `⌘,` | settings |
 
 ## Code
 

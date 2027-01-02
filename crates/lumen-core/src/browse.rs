@@ -24,8 +24,9 @@ pub fn on_this_day_keys(today: NaiveDate) -> Vec<(u32, u32)> {
     keys
 }
 
-pub fn count(db: &Db) -> Result<i64> {
-    db.read(|c| Ok(c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {ONE}"), [], |r| r.get(0))?))
+pub fn count(db: &Db, shots: bool) -> Result<i64> {
+    let which = if shots { "" } else { " AND shot=0" };
+    db.read(|c| Ok(c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {ONE}{which}"), [], |r| r.get(0))?))
 }
 
 struct Drive {

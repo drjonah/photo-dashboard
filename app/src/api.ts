@@ -17,6 +17,8 @@ export type Filter = {
   fav?: boolean;
   album?: number;
   event?: number;
+  /** Leave screenshots out, unless something is searched for. */
+  hide_shots?: boolean;
   day?: string;
   box?: [number, number, number, number];
 };
@@ -113,6 +115,7 @@ export type State = {
   drives: Drive[];
   piles: Record<Pile | "marked", Sum>;
   library: number;
+  hide_shots: boolean;
   trash: Sum;
   can_undo: boolean;
   albums: Album[];
@@ -121,6 +124,10 @@ export type State = {
   analysis_left: number;
   sample: boolean;
 };
+
+/** Kept with the library. What only matters to the window is a `Pref` instead. */
+export type Settings = { similar: "strict" | "normal" | "loose"; read_on_connect: boolean; library_shots: boolean; previews: number };
+export type Settled = { values: Settings; home: string; version: string; space: { small: number; large: number; index: number; model: number; free: number | null } };
 
 export type Job = { label: string; done: number; total: number; bytes: number; read: number };
 export type Pulse = {
@@ -192,6 +199,10 @@ export const api = {
   pause: (id: number) => call<void>("pause", { id }),
   pauseIndex: (on: boolean) => call<void>("index_pause", { on }),
   useMeaning: (on: boolean) => call<void>("use_meaning", { on }),
+  settings: () => call<Settled>("settings"),
+  changeSettings: (change: Partial<Settings>) => call<void>("change_settings", { change }),
+  clearPreviews: () => call<void>("clear_previews"),
+  revealHome: () => call<void>("reveal_home"),
   fav: (ids: number[], on: boolean) => call<void>("fav", { ids, on }),
   createAlbum: (name: string, ids: number[]) => call<{ id: number; name: string }>("albums_create", { name, ids }),
   renameAlbum: (id: number, name: string) => call<void>("albums_rename", { id, name }),

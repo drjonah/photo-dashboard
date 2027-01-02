@@ -6,6 +6,7 @@ import { Drives } from "./pages/Drives";
 import { Groups } from "./pages/Groups";
 import { Log } from "./pages/Log";
 import { Photos } from "./pages/Photos";
+import { Settings } from "./pages/Settings";
 import { Trash } from "./pages/Trash";
 import { broken, go, refresh, route, state, undo, useStore, viewing, type Route } from "./store";
 import { Empty, Icon, useKeys, type IconName } from "./ui";
@@ -23,6 +24,7 @@ export default function App() {
   const open = !!useStore(viewing);
   useKeys((e) => {
     if (e.metaKey && e.key === "z" && !viewing.get()) return undo(), true;
+    if (e.metaKey && e.key === ",") return viewing.set(null), go("settings"), true;
   });
   // A first start begins where there is something to do.
   const first = s && !s.drives.length;
@@ -48,6 +50,7 @@ export default function App() {
 }
 
 function Current({ r }: { r: Route }) {
+  const hide = useStore(state)?.hide_shots;
   switch (r.page) {
     case "favorites": return <Photos key="favorites" page="favorites" base={{ fav: true }} title="Favorites" empty={<Empty icon="heart" title="No favorites yet">Press F on any photo.</Empty>} />;
     case "albums": return r.id ? <AlbumPage key={r.id} id={r.id} /> : <Albums />;
@@ -62,7 +65,8 @@ function Current({ r }: { r: Route }) {
     case "trash": return <Trash />;
     case "drives": return <Drives />;
     case "log": return <Log />;
-    default: return <Photos key="library" page="library" title="Library" empty={<Empty icon="library" title="No photos yet"><button className="btn" onClick={() => go("drives")}>See drives</button></Empty>} />;
+    case "settings": return <Settings />;
+    default: return <Photos key="library" page="library" base={hide ? { hide_shots: true } : undefined} title="Library" empty={<Empty icon="library" title="No photos yet"><button className="btn" onClick={() => go("drives")}>See drives</button></Empty>} />;
   }
 }
 
@@ -102,6 +106,7 @@ function Sidebar({ at }: { at: Route }) {
         <h2 />
         {link("drives", "drive", "Drives")}
       </div>
+      <div className="links foot">{link("settings", "gear", "Settings")}</div>
     </nav>
   );
 }

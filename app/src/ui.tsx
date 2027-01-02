@@ -16,6 +16,7 @@ const paths = {
   rest: "M3.5 3.5h5v5h-5zM11.5 3.5h5v5h-5zM3.5 11.5h5v5h-5zM11.5 11.5h5v5h-5z",
   trash: "M4 5.5h12M8 5.3V3.5h4v1.8M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5",
   drive: "M3 11h14v5H3zM3 11l2.3-6.5h9.4L17 11M13.7 13.5h.1",
+  gear: "M8.8 4.7L8.9 2.8L11.1 2.8L11.2 4.7L12.9 5.4L14.3 4.1L15.9 5.7L14.6 7.1L15.3 8.8L17.2 8.9L17.2 11.1L15.3 11.2L14.6 12.9L15.9 14.3L14.3 15.9L12.9 14.6L11.2 15.3L11.1 17.2L8.9 17.2L8.8 15.3L7.1 14.6L5.7 15.9L4.1 14.3L5.4 12.9L4.7 11.2L2.8 11.1L2.8 8.9L4.7 8.8L5.4 7.1L4.1 5.7L5.7 4.1L7.1 5.4zM10 12.3a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z",
   search: "M9 14.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM13 13l4 4",
   close: "M5 5l10 10M15 5L5 15",
   back: "M12.5 4.5L7 10l5.5 5.5",
@@ -108,6 +109,10 @@ export function MenuItem({ children, onClick, on, note, danger }: { children: Re
 }
 
 // ---- small pieces ----
+
+export const Switch = ({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) => (
+  <button className="switch" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} />
+);
 
 export function Segments<T extends string>({ value, options, onChange }: { value: T; options: [T, ReactNode][]; onChange: (v: T) => void }) {
   return (
