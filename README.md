@@ -98,3 +98,5 @@ unplugged drives stay browsable.
 | `indexer.py` | Background labels, places and optional CLIP fingerprints |
 | `smartsearch.py` | One search across every source, with why each photo matched |
 | `clipsearch.py` | Optional local CLIP model, downloaded only when turned on |
+
+- [Roadmap: iPhone import and local AI](docs/ROADMAP-iphone-and-local-ai.md)
