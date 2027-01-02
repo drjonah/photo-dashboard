@@ -1,0 +1,94 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { api, type Filter } from "../api";
+import { FilterBar, SearchBox } from "../Filters";
+import { num } from "../format";
+import { PhotoGrid } from "../Grid";
+import { Page, sum } from "../Page";
+import { act, decide, favorite, go, state, useAsk, usePref, useStore, useView } from "../store";
+import { Empty, Icon, IconButton, Segments } from "../ui";
+import { AlbumMenu, copyOut } from "../Viewer";
+import { One } from "./One";
+
+/** Any set of photos: the library, a pile to go through, an album, a trip. */
+export function Photos({ page, pile = "library", base = {}, title, sub, actions, empty, one, lead, album }: {
+  page: string; pile?: string; base?: Filter; title: ReactNode; sub?: ReactNode; actions?: ReactNode; empty: ReactNode;
+  /** Offer going through them one at a time. */
+  one?: boolean;
+  lead?: ReactNode;
+  album?: number;
+}) {
+  const [view, setView] = useView(page);
+  const [size, setSize] = usePref("size", 190);
+  const [mode, setMode] = usePref<"all" | "one">(`mode-${page}`, "all");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const filter = { ...view.filter, ...base };
+  const grid = useAsk(() => api.grid(pile, filter, view.sort), [page, pile, filter, view.sort]);
+  const drives = useStore(state)?.drives;
+  const narrowed = Object.keys(view.filter).length > 0;
+
+  // Photos that left the page are no longer selected.
+  useEffect(() => {
+    if (!grid || !selected.size) return;
+    const here = new Set(grid.ids);
+    const left = [...selected].filter((id) => here.has(id));
+    if (left.length !== selected.size) setSelected(new Set(left));
+  }, [grid, selected]);
+  const clear = useCallback(() => setSelected(new Set()), []);
+
+  const body = () => {
+    if (!grid) return <div className="fill" />;
+    if (!grid.ids.length) {
+      if (narrowed) {
+        return <Empty icon="search" title="Nothing matches"><button className="btn" onClick={() => setView({ filter: {} })}>Clear filters</button></Empty>;
+      }
+      return <>{empty}</>;
+    }
+    if (one && mode === "one") return <One ids={grid.ids} />;
+    return <PhotoGrid key={page} grid={grid} page={`${page}?${JSON.stringify(view)}`} size={size} byDay={view.sort !== "big"} selected={selected} onSelect={setSelected} next={one} />;
+  };
+  if (drives && !drives.length) {
+    return (
+      <Page title={title}>
+        <Empty icon="drive" title="Add a drive to see your photos"><button className="btn primary" onClick={() => go("drives")}>Add a drive</button></Empty>
+      </Page>
+    );
+  }
+  const ids = [...selected];
+  return (
+    <Page
+      title={title}
+      sub={sub ?? (grid && sum(grid.ids.length, pile === "library" ? 0 : grid.bytes))}
+      actions={actions}
+      search={<SearchBox value={view.filter.q ?? ""} onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} placeholder={pile === "library" ? "Beach, Tokyo, July 2023, receipt" : "Search here"} />}
+      tools={
+        selected.size ? (
+          <div className="tools picked">
+            <IconButton icon="close" label="Clear selection (Esc)" onClick={clear} />
+            <b>{num(ids.length)} selected</b>
+            <span className="grow" />
+            <button className="btn keep" onClick={() => decide(ids, "keep").then(clear)} title="K"><Icon name="check" size={15} />Keep</button>
+            <button className="btn del" onClick={() => decide(ids, "delete").then(clear)} title="D"><Icon name="trash" size={15} />Delete</button>
+            {pile !== "library" ? null : <button className="btn" onClick={() => decide(ids, null).then(clear)}>Clear mark</button>}
+            <button className="btn" onClick={() => favorite(ids, true).then(clear)} title="F"><Icon name="heart" size={15} />Favorite</button>
+            <AlbumMenu ids={ids} className="btn" align="right" label={<><Icon name="album" size={15} />Album</>} />
+            {album !== undefined && <button className="btn" onClick={() => act(() => api.removeFromAlbum(album, ids), () => "Removed from this album").then(clear)}>Remove from album</button>}
+            <button className="btn" onClick={() => copyOut(ids)}><Icon name="copyout" size={15} />Copy to</button>
+          </div>
+        ) : (
+          <div className="tools">
+            {one && <Segments value={mode} options={[["all", "All"], ["one", "One at a time"]]} onChange={setMode} />}
+            {lead}
+            <FilterBar pile={pile} base={base} view={view} onView={setView} />
+            {!(one && mode === "one") && (
+              <input className="size" type="range" min={100} max={360} value={size} aria-label="Photo size" title="Photo size" onChange={(e) => setSize(+e.target.value)} />
+            )}
+          </div>
+        )
+      }
+    >
+      {body()}
+    </Page>
+  );
+}
+
+const without = ({ q: _, ...rest }: Filter): Filter => rest;

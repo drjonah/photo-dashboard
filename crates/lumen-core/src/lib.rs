@@ -1,0 +1,32 @@
+//! Lumen core: scan, index, search, and safe file moves.
+//! The Python app in `photocleanup/` remains the behavioral reference.
+
+pub mod albums;
+mod awake;
+pub mod browse;
+pub mod db;
+pub mod decode;
+pub mod drives;
+pub mod engine;
+pub mod error;
+pub mod events;
+pub mod exif;
+pub mod export;
+pub mod hash;
+pub mod import;
+pub mod indexer;
+pub mod library;
+pub mod media;
+pub mod mover;
+pub mod mp4;
+pub mod phash;
+pub mod places;
+pub mod sample;
+pub mod scanner;
+pub mod search;
+pub mod thumbs;
+pub mod vision;
+
+pub use db::{default_home, python_home, Db};
+pub use engine::Engine;
+pub use error::{Error, Result};
