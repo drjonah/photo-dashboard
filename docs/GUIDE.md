@@ -4,7 +4,7 @@
 
 1. **Scan.** Reads the photos and videos in the folders you add. Scanning never changes a file. A later scan reads only what is new or changed.
 2. **Review.** Go through Duplicates, Similar, Screenshots, Suggested and Everything else, and stage what should go.
-   Everything else is split by month, with how many photos are left in each. Photos you can't decide about yet can be put aside: they wait under Decide later, out of the other lists.
+   Everything else is split by month, with how many photos are left in each. Photos you can't decide about yet can be put aside: they wait under Decide later, on the same page, and are out of the other lists.
 3. **Staging.** Staged photos wait together. Nothing has changed on the drives yet, and any of them can be taken back.
 4. **Delete.** One button deletes everything in Staging for good, after saying how many photos exist nowhere else.
 

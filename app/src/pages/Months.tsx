@@ -17,7 +17,14 @@ const open = (m: string, filter: Filter) => {
 
 /** What is in no other pile, month by month. */
 export function Rest() {
-  return <Photos page="rest" pile="rest" one title="Everything else" overview={{ name: "By month", show: (f) => <Months filter={f} /> }} empty={<Empty icon="rest" title="Nothing left to go through" />} />;
+  const later = useStore(state)?.piles.later.count;
+  const lead = !!later && <button className="chip" onClick={() => go("later")}><Icon name="later" size={14} />Decide later <small>{num(later)}</small></button>;
+  return <Photos page="rest" pile="rest" one title="Everything else" lead={lead} overview={{ name: "By month", show: (f) => <Months filter={f} /> }} empty={<Empty icon="rest" title="Nothing left to go through" />} />;
+}
+
+/** What was put aside, from any pile. */
+export function Later() {
+  return <Photos page="later" pile="later" one title={<><IconButton icon="back" label="Everything else" onClick={() => go("rest")} />Decide later</>} empty={<Empty icon="later" title="Nothing put aside">Press L on a photo you can't decide about yet.</Empty>} />;
 }
 
 function Months({ filter }: { filter: Filter }) {
