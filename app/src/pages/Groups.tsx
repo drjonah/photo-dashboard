@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, pic, type Filter, type FolderMatch, type Group, type Member } from "../api";
 import { FilterBar, SearchBox } from "../Filters";
-import { bytes, clock, count, folderName, num, short } from "../format";
+import { bytes, clock, count, folderName, num, when } from "../format";
 import { Page } from "../Page";
 import { act, decide, look, say, state, undo, useAsk, usePref, useStore, useView, viewing } from "../store";
 import { Empty, Icon, IconButton, Segments, useKeys } from "../ui";
@@ -105,7 +105,7 @@ function Copies({ group, big }: { group: Group; big?: boolean }) {
       <div>
         <header>
           <b>{keep.name}</b>
-          <small>{[keep.taken && short(keep.taken), keep.city, `${bytes(keep.size)} each`].filter(Boolean).join(" · ")}</small>
+          <small>{[keep.taken && when(keep), keep.city, `${bytes(keep.size)} each`].filter(Boolean).join(" · ")}</small>
           <span className="grow" />
           <button className="btn" onClick={() => keepAll(group)}>Keep all<kbd hidden={!big}>K</kbd></button>
           <button className="btn del" disabled={!extras.length} onClick={() => act(() => api.markExtras([group.key]), (n) => `${count(n, "extra copy", "extra copies")} staged`, true)}>
@@ -151,7 +151,7 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
         <figcaption>
           <button className="radio" disabled={kept} aria-label={kept ? "Keeping this one" : "Keep this one"} title={kept ? "Keeping this one" : "Keep this one"} onClick={() => act(() => api.keeper(i.id, true))}><Icon name="check" size={12} /></button>
           <span>
-            <b>{kept ? "Keep" : i.decision === "delete" ? "Staged" : i.decision === "keep" ? "Kept too" : clock(i.taken)}</b>
+            <b>{kept ? "Keep" : i.decision === "delete" ? "Staged" : i.decision === "keep" ? "Kept too" : i.dated ? when(i) : clock(i.taken)}</b>
             <small>
               <em className={mp(i) === most && items.some((o) => mp(o) < most) ? "best" : ""}>{i.width ? `${i.width} × ${i.height}` : ""}</em> {bytes(i.size)}{i.edited ? " · Edited" : ""}{i.fav ? " · Favorite" : ""}
             </small>
@@ -165,7 +165,7 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
   return (
     <section className={`alike-group${big ? " big-group" : ""}`}>
       <header>
-        <b>{[keep.taken && short(keep.taken), keep.city].filter(Boolean).join(", ") || "No date"}</b>
+        <b>{[keep.taken && when(keep), keep.city].filter(Boolean).join(", ") || "No date"}</b>
         <small>{count(items.length, "photo")}</small>
         <span className="grow" />
         <button className="btn" onClick={() => keepAll(group)}>Keep all<kbd hidden={!big}>K</kbd></button>
