@@ -3,6 +3,7 @@ import { api, fileUrl, pic, type Item } from "./api";
 import { bytes, clock, count, date, num, place, seconds, short } from "./format";
 import { act, decide, favorite, go, lastSeen, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
 import { Icon, IconButton, Menu, MenuItem, useKeys } from "./ui";
+import { PhoneViewer } from "./PhoneViewer";
 import { FIT, ZoomPhoto, type View } from "./Zoom";
 
 export function close() {
@@ -47,6 +48,8 @@ export const copyOut = (ids: number[]) =>
 
 export function Viewer() {
   const v = useStore(viewing);
+  // Photos on a phone have numbers below zero.
+  if (v && v.ids[0] < 0) return <PhoneViewer {...v} />;
   return v ? <Open key={v.ids.length + ":" + v.ids[0]} {...v} /> : null;
 }
 
@@ -153,7 +156,7 @@ function Clip({ id, onEnd, loop }: { id: number; onEnd: () => void; loop: boolea
   return src ? <video className="clip" src={src} controls autoPlay loop={loop} onEnded={onEnd} onError={() => setBad(true)} /> : null;
 }
 
-function Film({ ids, at, onPick }: { ids: number[]; at: number; onPick: (i: number) => void }) {
+export function Film({ ids, at, onPick }: { ids: number[]; at: number; onPick: (i: number) => void }) {
   const W = 50;
   const from = Math.max(0, at - 24);
   const cells = ids.slice(from, at + 25);

@@ -17,7 +17,7 @@ export function Log() {
             <section key={d}>
               <h2 className="log-day">{day(d)}</h2>
               {list!.map((r) => (
-                <div key={r.id}><time>{clock(r.at)}</time><b>{r.action}</b><span title={`${r.drive} / ${r.path}`}>{r.drive} / {r.path}</span><small>{r.detail}</small><small>{r.size ? bytes(r.size) : ""}</small></div>
+                <div key={r.id}><time>{clock(r.at)}</time><b>{r.action}</b><span title={`${r.drive} / ${r.path}`}>{r.drive} / {r.path}</span><small title={r.detail}>{r.detail}</small><small>{r.size ? bytes(r.size) : ""}</small></div>
               ))}
             </section>
           ))}

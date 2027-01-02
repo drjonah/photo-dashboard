@@ -18,35 +18,37 @@ pub struct Copied {
 }
 
 /// Copies photos one at a time. One bad photo doesn't end the job.
-/// `progress` gets the bytes finished so far and the total.
+/// `step` gets each photo that is finished, and its receipts if it was copied.
 pub fn copy_all(
     phone: &dyn Phone,
     items: &[Item],
     dest: &Path,
     stop: &AtomicBool,
-    mut progress: impl FnMut(u64, u64),
+    mut step: impl FnMut(&Item, &[Receipt]),
 ) -> Copied {
     let mut out = Copied::default();
     if let Err(e) = check_space(items, dest) {
         out.stopped = Some(e);
         return out;
     }
-    let total = items.iter().map(|i| i.size).sum();
-    let mut done = 0;
     for item in items {
         if stop.load(Ordering::Relaxed) {
             break;
         }
         match copy_item(phone, item, dest) {
-            Ok(r) => out.receipts.extend(r),
+            Ok(r) => {
+                step(item, &r);
+                out.receipts.extend(r);
+            }
             Err(e) if ends_job(&e) => {
                 out.stopped = Some(e);
                 break;
             }
-            Err(e) => out.failed.push((item.id.clone(), e)),
+            Err(e) => {
+                step(item, &[]);
+                out.failed.push((item.id.clone(), e));
+            }
         }
-        done += item.size;
-        progress(done, total);
     }
     out
 }

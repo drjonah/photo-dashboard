@@ -18,6 +18,13 @@ pub struct Item {
     pub taken: Option<f64>,
 }
 
+impl Item {
+    /// A video on its own, not the clip of a Live Photo.
+    pub fn video(&self) -> bool {
+        is_video(&split_name(&self.files[0].name).1)
+    }
+}
+
 pub fn split_name(name: &str) -> (&str, String) {
     match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => (stem, ext.to_lowercase()),
@@ -34,7 +41,7 @@ fn base_stem(stem: &str) -> String {
     }
 }
 
-fn is_video(ext: &str) -> bool {
+pub(crate) fn is_video(ext: &str) -> bool {
     matches!(ext, "mov" | "mp4" | "m4v")
 }
 

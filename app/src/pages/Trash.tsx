@@ -62,12 +62,7 @@ export function Trash() {
       }
     >
       {tab === "marked" ? <MoveBar part={part} onPart={setPart} onDone={done("moved to To Delete", (r) => r.moved)} /> : <EmptyBar part={part} onPart={setPart} onDone={done("deleted for good", (r) => r.deleted)} onBack={done("put back", (r) => r.restored)} />}
-      {held.length > 0 && (
-        <div className="held">
-          <header><b>Left alone</b><span className="grow" /><IconButton icon="close" label="Close" onClick={() => setHeld([])} /></header>
-          {held.map((h, i) => <p key={i}><span title={h.path}>{h.path}</span><small>{h.why}</small></p>)}
-        </div>
-      )}
+      <LeftAlone held={held} onClose={() => setHeld([])} />
       {!grid ? <div className="fill" /> : grid.ids.length ? (
         <PhotoGrid key={tab} plain grid={grid} page={`trash-${tab}`} size={size} byDay={false} selected={selected} onSelect={setSelected} />
       ) : tab === "marked" ? (
@@ -78,6 +73,17 @@ export function Trash() {
         <Empty icon="trash" title="The folder is empty" />
       )}
     </Page>
+  );
+}
+
+/** What a job didn't touch, and why. */
+export function LeftAlone({ held, onClose }: { held: Held[]; onClose: () => void }) {
+  if (!held.length) return null;
+  return (
+    <div className="held">
+      <header><b>Left alone</b><span className="grow" /><IconButton icon="close" label="Close" onClick={onClose} /></header>
+      {held.map((h, i) => <p key={i}><span title={h.path}>{h.path}</span><small>{h.why}</small></p>)}
+    </div>
   );
 }
 

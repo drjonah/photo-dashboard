@@ -6,6 +6,7 @@ license.workspace = true
 description = "Lumen photo library engine: scan, index, search, and safe moves"
 
 [dependencies]
+lumen-phone = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

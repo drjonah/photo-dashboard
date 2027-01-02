@@ -3,7 +3,7 @@
 //! A phone file never counts as the copy that makes a drive file safe to delete.
 
 use crate::hash::quick_phone;
-use crate::items::{split_name, Item};
+use crate::items::{is_video, split_name, Item};
 use crate::{Phone, PhoneFile, Result};
 use chrono::NaiveDateTime;
 use serde::Serialize;
@@ -23,7 +23,8 @@ pub struct DriveFile {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", content = "files", rename_all = "snake_case")]
 pub enum Match {
-    /// Size and sampled contents agree. Not proof: only a full hash is.
+    /// Name, size and moment agree, or size and sampled contents do. Not proof:
+    /// only a full hash is, and `remove` asks for one.
     OnDrive(Vec<i64>),
     /// Same name and moment, different bytes. Often an old import that the
     /// phone converted from HEIC to JPEG.
@@ -66,9 +67,17 @@ impl DriveIndex {
         })
     }
 
-    /// Reads from the phone only when a drive file has the same size.
+    /// Reads from the phone only when a drive file has the same size but another
+    /// name or moment, so a library that was copied before is matched at once.
     pub fn find(&self, phone: &dyn Phone, file: &PhoneFile) -> Result<Match> {
+        let (stem, ext) = split_name(&file.name);
         if let Some(same) = self.by_size.get(&file.size) {
+            let ids = self.ids(same, |d| {
+                d.name.eq_ignore_ascii_case(&file.name) && moment_matches(file, d)
+            });
+            if !ids.is_empty() {
+                return Ok(Match::OnDrive(ids));
+            }
             if same.iter().any(|&i| self.files[i].quick.is_some()) {
                 let quick = quick_phone(phone, file)?;
                 let ids = self.ids(same, |d| d.quick.as_deref() == Some(&quick));
@@ -77,13 +86,9 @@ impl DriveIndex {
                 }
             }
         }
-        let (stem, ext) = split_name(&file.name);
-        if let (Some(at), Some(near)) = (file.taken, self.by_stem.get(&stem.to_uppercase())) {
+        if let Some(near) = self.by_stem.get(&stem.to_uppercase()) {
             let video = is_video(&ext);
-            let ids = self.ids(near, |d| {
-                is_video(&split_name(&d.name).1) == video
-                    && d.taken.as_deref().is_some_and(|t| same_moment(at, t))
-            });
+            let ids = self.ids(near, |d| is_video(&split_name(&d.name).1) == video && moment_matches(file, d));
             if !ids.is_empty() {
                 return Ok(Match::LooksAlike(ids));
             }
@@ -96,8 +101,8 @@ impl DriveIndex {
     }
 }
 
-fn is_video(ext: &str) -> bool {
-    matches!(ext, "mov" | "mp4" | "m4v")
+fn moment_matches(file: &PhoneFile, d: &DriveFile) -> bool {
+    file.taken.zip(d.taken.as_deref()).is_some_and(|(at, t)| same_moment(at, t))
 }
 
 /// The index stores local time without a zone, so allow any whole time zone

@@ -30,7 +30,7 @@ pub enum Error {
     Timeout,
     #[error("That photo is no longer on the iPhone.")]
     Missing,
-    #[error("Not enough space: {need} bytes needed, {free} free.")]
+    #[error("There isn't enough room: {:.1} GB is needed and {:.1} GB is free.", *need as f64 / 1e9, *free as f64 / 1e9)]
     NoSpace { need: u64, free: u64 },
     #[error("{0}")]
     Refused(String),

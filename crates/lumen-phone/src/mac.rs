@@ -298,14 +298,19 @@ fn describe(f: &ICCameraFile) -> PhoneFile {
         let folder = folders.into_iter().next().unwrap_or_default();
         let name = text(f.name()).unwrap_or_default();
         let date = f.exifCreationDate().or_else(|| f.creationDate()).or_else(|| f.fileCreationDate());
+        let (mut width, mut height) = (f.width().max(0) as u32, f.height().max(0) as u32);
+        // Known only once a thumbnail was asked for. From 5 on, the picture lies on its side.
+        if f.orientation().0 >= 5 {
+            (width, height) = (height, width);
+        }
         PhoneFile {
             id: if folder.is_empty() { name.clone() } else { format!("{folder}/{name}") },
             folder,
             name,
             size: f.fileSize().max(0) as u64,
             taken: date.map(|d: Retained<NSDate>| d.timeIntervalSince1970()),
-            width: f.width().max(0) as u32,
-            height: f.height().max(0) as u32,
+            width,
+            height,
             duration: f.duration(),
         }
     }

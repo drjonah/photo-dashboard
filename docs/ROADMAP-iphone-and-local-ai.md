@@ -1,6 +1,6 @@
 # Lumen roadmap: iPhone import and local AI
 
-Status: planned. Nothing here is built yet, and nothing has been tested on a real device.
+Status: Part 1 is built and works with a pretend iPhone in the sample library. It was never tried on a real one, so real phones are off unless the app is started with `LUMEN_PHONE=1`. Parts 2 and 3 are planned.
 Target: the first releases after the Tauri + Rust + React rewrite ships.
 Written January 1, 2027.
 
@@ -18,11 +18,11 @@ Why this comes before backups: when iCloud Photos is on, which is true for most 
 How: Apple's ImageCaptureCore over USB, in `crates/lumen-phone`. It is Mac only. It is used instead of the `idevice` crate because it supports deletion. With iCloud Photos on, the phone blocks deletion over the cable.
 
 What the user sees:
-- The phone appears under **Drives** in the sidebar, next to hard drives.
-- A summary like: "37,120 on phone · 35,900 already safe on your drives · 1,220 not backed up (14.3 GB)".
-- **Import missing**: copies the not-backed-up photos to a drive the user picks, keeping originals (HEIC, ProRAW, Live Photo pairs, videos) intact.
-- **Delete from phone**: removes chosen photos after copying and checking them on a drive.
-- A warning when **Optimize iPhone Storage** is on: some files on the phone are reduced stand-ins and the originals live in iCloud. Those are never counted as safe originals.
+- The phone appears under **Drives** in the sidebar.
+- How many photos are only on the phone, how many are on a drive, and how many have a version on a drive that isn't identical.
+- **Copy to** a drive (into `From iPhone`) or any folder, keeping originals (HEIC, ProRAW, Live Photo pairs, videos) intact. Copies on a drive join the library.
+- **Delete** removes chosen photos from the phone, after each copy was read again and matched.
+- Not built: a warning when **Optimize iPhone Storage** is on: some files on the phone are reduced stand-ins and the originals live in iCloud. Those are never counted as safe originals.
 
 Acceptance:
 - Phone shows up within a few seconds of trust being granted, and disappears cleanly when unplugged mid-scan without corrupting the index.

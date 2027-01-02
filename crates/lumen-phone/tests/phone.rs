@@ -209,6 +209,9 @@ fn matches_drive_copies() {
     assert_eq!(index.find(&p, &files[0]).unwrap(), Match::OnDrive(vec![1]));
     assert_eq!(index.find(&p, &files[1]).unwrap(), Match::LooksAlike(vec![2]));
     assert_eq!(index.find(&p, &files[2]).unwrap(), Match::PhoneOnly);
+    // The same name, size and moment need nothing read over the cable, hashed or not.
+    let index = DriveIndex::new(vec![row(4, "IMG_0002.HEIC", 3, None, Some("2026-08-01T07:03:22"))]);
+    assert_eq!(index.find(&p, &files[1]).unwrap(), Match::OnDrive(vec![4]));
 }
 
 #[test]
@@ -241,12 +244,12 @@ fn unplugging_keeps_finished_copies() {
     let (_d, inner) = phone(&[("100APPLE/A.JPG", b"a"), ("100APPLE/B.JPG", b"b"), ("100APPLE/C.JPG", b"c")]);
     let p = Pulled(inner, Default::default());
     let dest = tempdir().unwrap();
-    let mut last = (0, 0);
-    let got = copy_all(&p, &items(&p), dest.path(), &AtomicBool::new(false), |d, t| last = (d, t));
+    let mut done = Vec::new();
+    let got = copy_all(&p, &items(&p), dest.path(), &AtomicBool::new(false), |i, r| done.push((i.id.clone(), r.len())));
     assert_eq!(got.receipts.len(), 1);
     assert!(got.receipts[0].path.is_file());
     assert!(matches!(got.stopped, Some(Error::Unplugged)));
-    assert_eq!(last, (1, 3));
+    assert_eq!(done, [("100APPLE/A.JPG".to_string(), 1)]);
 }
 
 #[test]
