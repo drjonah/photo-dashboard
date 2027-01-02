@@ -39,11 +39,11 @@ export function FilterBar({ pile, base = {}, view, onView, sortable = true }: { 
 
   return (
     <div className="filters">
-      <Menu on={!!f.kind} label={label(f.kind ? kinds[f.kind] : "Type", !!f.kind, { kind: undefined })}>
+      {pile !== "live" && <Menu on={!!f.kind} label={label(f.kind ? kinds[f.kind] : "Type", !!f.kind, { kind: undefined })}>
         {(close) => (Object.keys(kinds) as (keyof typeof kinds)[]).map((k) => (
           <MenuItem key={k} on={f.kind === k} onClick={() => (set({ kind: f.kind === k ? undefined : k }), close())}>{kinds[k]}</MenuItem>
         ))}
-      </Menu>
+      </Menu>}
       <Menu on={!!(f.from || f.to)} label={label(year ?? (f.from || f.to ? "Dates" : "Date"), !!(f.from || f.to), { from: undefined, to: undefined })}>
         {(close) => (
           <>

@@ -3,6 +3,7 @@
 //! - Staged photos stay where they are until the one step that deletes them.
 //! - A copy is only deleted after it and the copy being kept were both read in full and match.
 //! - A photo with no other copy is only deleted when it was counted, shown and approved as one.
+//! - The clip of a live photo can go on its own. The photo has to be there, and stays.
 //! - Every file of a photo moves to a To Delete folder on its own drive first, and is deleted from
 //!   there, so a photo and its video go together or not at all.
 //! - Nothing is ever overwritten.
@@ -20,7 +21,7 @@ use crate::db::{now, Db};
 use crate::drives::{self, TRASH};
 use crate::error::{Error, Result};
 use crate::hash::full_hash_tick;
-use crate::library::{self, file_from_row, FileRow, ITEM};
+use crate::library::{self, file_from_row, FileRow, ITEM, STAGED_CLIP};
 use crate::scanner::mtime_ns;
 
 const CHANGED: &str = "It changed since the last scan. Scan the drive again";
@@ -161,6 +162,11 @@ fn settle(db: &Db) -> Result<()> {
 
 // ---- what is marked ----
 
+/// Other files with the same content, in photos that aren't staged. The clip of a photo that stays
+/// counts even when that clip is staged itself: clips go last, after everything compared with them.
+const STAYS: &str = "f.state='ok' AND f.full=?1 AND f.id!=?2
+  AND NOT EXISTS (SELECT 1 FROM files o WHERE o.id=COALESCE(f.parent, f.id) AND o.decision='delete')";
+
 #[derive(Clone, Copy, PartialEq)]
 enum Class {
     /// The same content is in a file that stays.
@@ -232,6 +238,35 @@ fn review(db: &Db) -> Result<Vec<Marked>> {
     })
 }
 
+/// The same for clips that go while their photos stay.
+fn review_clips(db: &Db) -> Result<Vec<Marked>> {
+    let srcs = sources(db)?;
+    let here = |id: i64| root_of(&srcs, id).is_some();
+    db.with(|c| {
+        let mut stmt = c.prepare(&format!("SELECT * FROM files WHERE {STAGED_CLIP} ORDER BY taken, id"))?;
+        let clips: Vec<FileRow> = stmt.query_map([], file_from_row)?.collect::<rusqlite::Result<_>>()?;
+        let mut copies = c.prepare(&format!("SELECT source FROM files f WHERE {STAYS} AND f.decision IS NOT 'delete'"))?;
+        let mut out = Vec::with_capacity(clips.len());
+        for item in clips {
+            let on: Vec<i64> = copies.query_map(params![item.full, item.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            let mut need = Vec::new();
+            if !here(item.source) {
+                need.push(item.source);
+            }
+            if !on.is_empty() && !on.iter().any(|s| here(*s)) {
+                need.push(on[0]);
+            }
+            let class = match (need.is_empty(), on.is_empty()) {
+                (false, _) => Class::Waiting,
+                (true, false) => Class::Copy,
+                (true, true) => Class::Last,
+            };
+            out.push(Marked { item, class, need });
+        }
+        Ok(out)
+    })
+}
+
 // ---- after a crash or an unplugged drive ----
 
 /// Settle moves that were interrupted, by looking at where each file actually is.
@@ -259,6 +294,7 @@ pub fn recover(db: &Db) -> Result<()> {
             if there {
                 set(c, "moved")?;
                 c.execute("UPDATE files SET state='trashed' WHERE id=?1", [file])?;
+                library::part_changed(c, file)?;
             } else if status == "emptying" {
                 set(c, "emptied")?;
                 c.execute("DELETE FROM files WHERE id=?1 AND state='trashed'", [file])?;
@@ -266,6 +302,7 @@ pub fn recover(db: &Db) -> Result<()> {
             } else if here {
                 set(c, "restored")?;
                 c.execute("UPDATE files SET state='ok' WHERE id=?1", [file])?;
+                library::part_changed(c, file)?;
             } else {
                 return Ok(());
             }
@@ -322,7 +359,7 @@ fn each<T>(
 /// looks. Items without another copy only go with `allow_last`.
 pub fn move_marked(db: &Db, expected: i64, allow_last: bool, work: &Work) -> Result<Value> {
     let ready: Vec<Marked> =
-        review(db)?.into_iter().filter(|r| r.class == Class::Copy || (r.class == Class::Last && allow_last)).collect();
+        review(db)?.into_iter().chain(review_clips(db)?).filter(|r| r.class == Class::Copy || (r.class == Class::Last && allow_last)).collect();
     if ready.len() as i64 != expected {
         return Err(Error::msg(MOVED_ON));
     }
@@ -391,7 +428,7 @@ fn move_item(
     work: &Work,
 ) -> Result<()> {
     let (item, files) = db.with(|c| {
-        let item = c.query_row(&format!("SELECT * FROM files WHERE id=?1 AND {ITEM}"), [item_id], file_from_row).optional()?;
+        let item = c.query_row(&format!("SELECT * FROM files WHERE id=?1 AND (({ITEM}) OR ({STAGED_CLIP}))"), [item_id], file_from_row).optional()?;
         let Some(item) = item.filter(|i| i.decision.as_deref() == Some("delete")) else {
             return Err(Error::msg("It is no longer marked"));
         };
@@ -406,6 +443,12 @@ fn move_item(
         return Err(Error::msg("It is in a protected folder"));
     }
     let root = root_of(srcs, item.source).ok_or_else(|| Error::msg(AWAY))?;
+    if let Some(photo) = item.parent {
+        // Only the clip goes, so what stays has to be there.
+        let photo = db.with(|c| Ok(c.query_row("SELECT * FROM files WHERE id=?1", [photo], file_from_row)?))?;
+        unchanged(&root, &photo.rel, photo.size, photo.mtime)
+            .map_err(|e| Error::msg(format!("Its photo has to stay, and couldn't be checked. {e}")))?;
+    }
     let mut plan = Vec::new();
     for f in files {
         if approved_last {
@@ -418,10 +461,8 @@ fn move_item(
             return Err(Error::msg(CHANGED));
         }
         let copies: Vec<FileRow> = db.with(|c| {
-            let mut stmt = c.prepare_cached(
-                "SELECT * FROM files f WHERE state='ok' AND full=?1 AND id!=?2
-                 AND NOT EXISTS (SELECT 1 FROM files o WHERE o.id=COALESCE(f.parent, f.id) AND o.decision='delete')",
-            )?;
+            let stays = if item.parent.is_some() { "AND f.decision IS NOT 'delete'" } else { "" };
+            let mut stmt = c.prepare_cached(&format!("SELECT * FROM files f WHERE {STAYS} {stays}"))?;
             let rows = stmt.query_map(params![digest, f.id], file_from_row)?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })?;
@@ -499,6 +540,7 @@ fn rename_all(db: &Db, plan: &[Step], item_id: i64, root: &Path, drive: &str) ->
             db.tx(|c| {
                 c.execute("UPDATE trash SET status='moved' WHERE id=?1", [tid])?;
                 c.execute("UPDATE files SET state='trashed' WHERE id=?1", [f.id])?;
+                library::part_changed(c, f.id)?;
                 let detail = if step.reason == "copy" { "Another copy was checked" } else { "No other copy, approved" };
                 log(c, "Moved to To Delete", drive, &f.rel, f.size, detail)?;
                 Ok(())
@@ -514,6 +556,7 @@ fn rename_all(db: &Db, plan: &[Step], item_id: i64, root: &Path, drive: &str) ->
         db.tx(|c| {
             c.execute("UPDATE trash SET status='restored' WHERE id=?1", [tid])?;
             c.execute("UPDATE files SET state='ok' WHERE id=?1", [step.file.id])?;
+            library::part_changed(c, step.file.id)?;
             log(c, "Put back", drive, &step.file.rel, step.file.size, "Part of the item couldn't be moved")?;
             Ok(())
         })?;
@@ -534,13 +577,15 @@ struct Trashed {
     size: i64,
     full: Option<String>,
     mtime: Option<i64>,
+    /// It is staged without the photo it belongs to.
+    part: bool,
 }
 
 /// What is in To Delete: everything, or one item.
 fn trashed(db: &Db, item: Option<i64>) -> Result<Vec<Trashed>> {
     db.with(|c| {
         let mut stmt = c.prepare(
-            "SELECT t.id, t.file, t.item, t.source, t.rel, t.trash_rel, t.size, t.full, f.mtime
+            "SELECT t.id, t.file, t.item, t.source, t.rel, t.trash_rel, t.size, t.full, f.mtime, t.file=t.item AND f.parent IS NOT NULL
              FROM trash t LEFT JOIN files f ON f.id=t.file AND f.state='trashed' WHERE t.status='moved' AND (?1 IS NULL OR t.item=?1) ORDER BY t.id",
         )?;
         let rows = stmt.query_map([item], |r| {
@@ -554,6 +599,7 @@ fn trashed(db: &Db, item: Option<i64>) -> Result<Vec<Trashed>> {
                 size: r.get(6)?,
                 full: r.get(7)?,
                 mtime: r.get(8)?,
+                part: r.get::<_, Option<bool>>(9)?.unwrap_or(false),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -571,6 +617,8 @@ struct Staged {
     bytes: i64,
     class: Class,
     shot: bool,
+    /// The clip of a photo that stays.
+    clip: bool,
     need: Vec<i64>,
     files: Vec<Trashed>,
 }
@@ -589,7 +637,7 @@ fn staged(db: &Db) -> Result<Vec<Staged>> {
         };
         let i = *at.entry(t.item).or_insert_with(|| {
             let need = if class == Class::Waiting { vec![t.source] } else { vec![] };
-            out.push(Staged { id: t.item, source: t.source, rel: t.rel.clone(), bytes: 0, class, shot: false, need, files: vec![] });
+            out.push(Staged { id: t.item, source: t.source, rel: t.rel.clone(), bytes: 0, class, shot: false, clip: t.part, need, files: vec![] });
             out.len() - 1
         });
         let s = &mut out[i];
@@ -599,12 +647,13 @@ fn staged(db: &Db) -> Result<Vec<Staged>> {
         }
         s.files.push(t);
     }
-    out.extend(review(db)?.into_iter().map(|m| Staged {
+    out.extend(review(db)?.into_iter().chain(review_clips(db)?).map(|m| Staged {
         id: m.item.id,
         source: m.item.source,
-        bytes: m.item.item_size,
+        bytes: if m.item.parent.is_some() { m.item.size } else { m.item.item_size },
         class: m.class,
         shot: m.item.shot != 0,
+        clip: m.item.parent.is_some(),
         need: m.need,
         rel: m.item.rel,
         files: vec![],
@@ -622,6 +671,7 @@ pub fn staging(db: &Db) -> Result<Value> {
             "count": these.len(),
             "bytes": these.iter().map(|s| s.bytes).sum::<i64>(),
             "shots": these.iter().filter(|s| s.shot).count(),
+            "clips": these.iter().filter(|s| s.clip).count(),
             "ids": these.iter().map(|s| s.id).collect::<Vec<_>>(),
         })
     };
@@ -769,6 +819,7 @@ fn restore_one(db: &Db, t: &Trashed, root: Option<PathBuf>, drive: &str) -> Resu
     db.tx(|c| {
         c.execute("UPDATE trash SET status='restored' WHERE id=?1", [t.id])?;
         c.execute("UPDATE files SET state='ok', decision=CASE WHEN parent IS NULL THEN 'keep' END WHERE id=?1", [t.file])?;
+        library::part_changed(c, t.file)?;
         log(c, "Restored", drive, &t.rel, t.size, "")?;
         Ok(())
     })?;

@@ -38,6 +38,7 @@ DROP INDEX IF EXISTS f_pile;
 -- Only what is in the library. With state as a first column instead, SQLite took this for as good
 -- a way to find one photo's copies as f_full, and read everything.
 CREATE INDEX IF NOT EXISTS f_open ON files(decision, is_extra, shot) WHERE state='ok' AND parent IS NULL;
+CREATE INDEX IF NOT EXISTS f_parts ON files(decision, kind) WHERE state='ok' AND parent IS NOT NULL;
 CREATE TABLE IF NOT EXISTS rules(
   source INTEGER NOT NULL, dir TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY(source, dir));
 CREATE TABLE IF NOT EXISTS keepers(full TEXT PRIMARY KEY, file INTEGER NOT NULL);

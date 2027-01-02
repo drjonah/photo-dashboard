@@ -38,7 +38,7 @@ export type Grid = {
   bytes: number;
 };
 
-export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256, PHONE_ONLY = 512;
+export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256, PHONE_ONLY = 512, CLIP = 1024;
 
 export type Item = {
   id: number;
@@ -63,6 +63,8 @@ export type Item = {
   region: string | null;
   country: string | null;
   live: number;
+  /** It is the clip of a live photo, and not a video of its own. */
+  clip: boolean;
   edited: number;
   shot: number;
   copies: number;
@@ -110,7 +112,7 @@ export type Drive = {
 };
 
 export type Sum = { count: number; bytes: number };
-export type Pile = "dup" | "sim" | "shot" | "ideas" | "rest";
+export type Pile = "dup" | "sim" | "shot" | "live" | "ideas" | "rest";
 export type Album = { id: number; name: string; count: number; covers: number[] };
 
 /** Someone in the photos. Without a name, `maybe` is who it could be. */
@@ -184,7 +186,7 @@ export type FolderMatch = { source: number; dir: string; total: number; clear: n
 export type FolderPair = { item: Member; keeper: Member | null; why: "copy" | "only" | "protected" | "kept" };
 export type Point = { lat: number; lon: number; n: number; id: number; city: string | null; box: [number, number, number, number] };
 /** What is staged: has another copy, exists nowhere else, or waits for a drive. */
-export type Staged = Record<"copies" | "last" | "waiting", Sum & { shots: number; ids: number[] }> & { need: number[]; left: number[] };
+export type Staged = Record<"copies" | "last" | "waiting", Sum & { shots: number; clips: number; ids: number[] }> & { need: number[]; left: number[] };
 export type Held = { id: number; path: string; why: string };
 export type Result = { restored?: number; deleted?: number; bytes?: number; held: Held[]; held_count: number; stopped: boolean };
 export type LogRow = { id: number; at: string; action: string; drive: string; path: string; size: number; detail: string };

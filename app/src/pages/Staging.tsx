@@ -32,7 +32,7 @@ export function Staging() {
   /** Say what happened, and list what was left alone and why. */
   const done = (verb: string, n: (r: Result) => number | undefined) => (r: Result) => {
     setHeld(r.held);
-    const text = `${count(n(r) ?? 0, "photo")} ${verb}${r.stopped ? ", stopped" : ""}${r.held_count ? `, ${num(r.held_count)} left alone` : ""}`;
+    const text = `${clips ? `${num(n(r) ?? 0)} photos and clips` : count(n(r) ?? 0, "photo")} ${verb}${r.stopped ? ", stopped" : ""}${r.held_count ? `, ${num(r.held_count)} left alone` : ""}`;
     return r.held_count ? (say(text, "bad"), null) : text;
   };
   const takeBack = async (these: number[]) => {
@@ -43,12 +43,13 @@ export function Staging() {
     if (moved.length) await act(() => api.restore(moved), done("put back", (r) => r.restored));
     clear();
   };
+  const clips = staged ? staged.copies.clips + staged.last.clips + staged.waiting.clips : 0;
   const need = staged?.need.map((id) => drives?.find((d) => d.id === id)?.name).filter(Boolean).join(" and ");
 
   return (
     <Page
       title="Staging"
-      sub={whole && whole.ids.length > 0 && sum(whole.ids.length, whole.bytes)}
+      sub={whole && whole.ids.length > 0 && (clips ? `${named(whole.ids.length, clips)}, ${bytes(whole.bytes)}` : sum(whole.ids.length, whole.bytes))}
       actions={staged && <DeleteAll staged={staged} busy={busy} onDone={done("deleted", (r) => r.deleted)} />}
       tools={
         grid && grid.ids.length > 0 && (
@@ -70,6 +71,7 @@ export function Staging() {
                       <button className="link" onClick={() => setLastOnly(!showLast)}>{showLast ? "Show all" : "Show"}</button>
                     </p>
                   )}
+                  {clips > 0 && <p className="muted"><Icon name="live" size={15} />{clips === 1 ? "1 is the clip of a live photo. Its photo stays." : `${num(clips)} are clips of live photos. Their photos stay.`}</p>}
                   {staged && staged.waiting.count > 0 && <p className="muted"><Icon name="drive" size={15} />{num(staged.waiting.count)} wait until {need || "their drive"} is plugged in</p>}
                 </div>
                 <button className="btn" disabled={busy} onClick={() => takeBack(grid.ids)}><Icon name="undo" size={15} />Take {showLast ? "these" : "all"} back</button>
@@ -105,13 +107,24 @@ export function LeftAlone({ held, onClose }: { held: Held[]; onClose: () => void
 
 /** "3 exist nowhere else, 2 of them screenshots" */
 function nowhere({ last }: Staged) {
-  const shots = !last.shots ? "" : last.shots === last.count ? (last.count === 1 ? ", a screenshot" : ", all screenshots") : `, ${num(last.shots)} of them ${last.shots === 1 ? "a screenshot" : "screenshots"}`;
-  return `${num(last.count)} ${last.count === 1 ? "exists" : "exist"} nowhere else${shots}`;
+  const { count: all, shots, clips } = last;
+  const kinds = [shots && count(shots, "screenshot"), clips && count(clips, "clip")].filter(Boolean).join(" and ");
+  const rest =
+    shots && !clips ? (shots === all ? (all === 1 ? ", a screenshot" : ", all screenshots") : `, ${num(shots)} of them ${shots === 1 ? "a screenshot" : "screenshots"}`)
+    : clips === all ? (all === 1 ? ", a clip" : ", all clips")
+    : kinds && `, ${kinds} among them`;
+  return `${num(all)} ${all === 1 ? "exists" : "exist"} nowhere else${rest}`;
+}
+
+/** "3 photos and 2 clips" */
+function named(all: number, clips: number) {
+  return [all > clips && count(all - clips, "photo"), clips && count(clips, "clip")].filter(Boolean).join(" and ");
 }
 
 function DeleteAll({ staged, busy, onDone }: { staged: Staged; busy: boolean; onDone: (r: Result) => string | null }) {
   const { copies, last } = staged;
   const all = copies.count + last.count;
+  const clips = copies.clips + last.clips;
   if (!all) return null;
   const run = (lasts: number | null) => () => act(() => api.deleteStaged(copies.count, lasts), onDone);
   return (
@@ -124,7 +137,7 @@ function DeleteAll({ staged, busy, onDone }: { staged: Staged; busy: boolean; on
       onYes={run(last.count || null)}
       or={last.count && copies.count ? { label: `Only the ${num(copies.count)} with a copy`, onYes: run(null) } : undefined}
     >
-      Delete {all === 1 ? "1 photo" : `all ${num(all)}`}, {bytes(copies.bytes + last.bytes)}
+      Delete {clips || all === 1 ? named(all, clips) : `all ${num(all)}`}, {bytes(copies.bytes + last.bytes)}
     </Confirm>
   );
 }

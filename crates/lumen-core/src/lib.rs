@@ -14,6 +14,7 @@ pub mod events;
 pub mod exif;
 pub mod export;
 pub mod facenet;
+pub mod films;
 pub mod hash;
 pub mod import;
 pub mod indexer;
