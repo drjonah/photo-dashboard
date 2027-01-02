@@ -204,7 +204,7 @@ pub fn clause(q: &str, today: NaiveDate, limits: bool) -> (String, Vec<String>) 
     let mut where_ = Vec::new();
     let mut args: Vec<String> = Vec::new();
     for (start, end) in parsed.dates {
-        where_.push("substr(taken,1,10)>=? AND substr(taken,1,10)<=?".into());
+        where_.push(format!("substr(taken,1,10)>=? AND {}<=?", crate::dates::LAST_DAY));
         args.push(start.to_string());
         args.push(end.to_string());
     }

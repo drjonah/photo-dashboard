@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, pic, type Decision } from "../api";
-import { bytes, clock, num, place, short } from "../format";
+import { bytes, num, place, when } from "../format";
 import { decide, favorite, look, undo, useAsk, viewing, go } from "../store";
 import { Empty, Icon, IconButton, useKeys } from "../ui";
 import { FIT, ZoomPhoto } from "../Zoom";
@@ -77,7 +77,7 @@ export function One({ ids }: { ids: number[] }) {
         <ZoomPhoto id={id} ratio={item?.width && item.height ? item.width / item.height : 4 / 3} color={item?.placeholder} view={view} onView={setView} />
       </div>
       <div className="one-line">
-        <b>{item?.taken ? `${short(item.taken)}, ${clock(item.taken)}` : item ? "No date" : ""}</b>
+        <b>{item ? when(item, true) : ""}</b>
         {item && <span>{[place(item), item.camera, bytes(item.size), item.drive, item.copies > 1 ? `${item.copies} copies` : "Only copy"].filter(Boolean).join(" · ")}</span>}
         {item?.why && <span className="why">{item.why}</span>}
       </div>

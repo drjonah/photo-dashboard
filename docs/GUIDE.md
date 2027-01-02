@@ -7,7 +7,9 @@
 3. **Staging.** Staged photos wait together. Nothing has changed on the drives yet, and any of them can be taken back.
 4. **Delete.** One button deletes everything in Staging for good, after saying how many photos exist nowhere else.
 
-The highest drive in the list keeps its copy of a duplicate, unless another copy has more parts, such as the video of a live photo.
+The highest drive in the list keeps its copy of a duplicate, unless another copy has more parts, such as the video of a live photo, or is the only one that still shows when the photo was taken.
+
+A photo without a date inside gets a guess: from its file name, else its folder, else the earliest date its copies were last changed. Guesses say "About" or "Sometime in", and the details say what they are based on. Lumen never writes dates into files.
 
 The library shows one of each photo, however many copies there are. Unplugged drives stay in it, with the small pictures that were kept.
 
