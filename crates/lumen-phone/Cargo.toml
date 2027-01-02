@@ -1,0 +1,30 @@
+[package]
+name = "lumen-phone"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Reads, copies and clears photos on an iPhone connected by cable"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+sha2 = "0.10"
+hex = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-foundation = "0.3"
+objc2-image-capture-core = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Standalone until the desktop rewrite is on main. Then delete this table and
+# add the crate to the root workspace.
+[workspace]

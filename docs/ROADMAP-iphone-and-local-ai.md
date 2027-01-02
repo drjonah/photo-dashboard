@@ -6,8 +6,8 @@ Written January 1, 2027.
 
 ## Ground rules
 
-- Lumen never deletes anything from a phone. It reads, compares and imports.
-- A photo counts as "safe" only when a byte-identical copy is confirmed on one of the user's drives (BLAKE3 hash match).
+- Lumen deletes from a phone only after each file has a copy on a drive that was just re-read and matched. Cable deletion is permanent.
+- A photo counts as "safe" only when a byte-identical copy is confirmed on one of the user's drives (SHA-256 match, as in the drive index).
 - Everything runs on the device. No photo, thumbnail or prompt leaves the computer.
 - Same features on Mac and Windows.
 
@@ -15,20 +15,20 @@ Written January 1, 2027.
 
 Why this comes before backups: when iCloud Photos is on, which is true for most people, Finder and iTunes backups usually don't contain the photo library at all. A plugged-in phone always exposes what's actually on it.
 
-How: Apple File Conduit (AFC) over USB, through the Rust `idevice` crate (MIT). On Windows this needs Apple's free Apple Devices app for the USB driver; Lumen should detect a missing driver and say so plainly.
+How: Apple's ImageCaptureCore over USB, in `crates/lumen-phone`. It is Mac only. It is used instead of the `idevice` crate because it supports deletion. With iCloud Photos on, the phone blocks deletion over the cable.
 
 What the user sees:
 - The phone appears under **Drives** in the sidebar, next to hard drives.
 - A summary like: "37,120 on phone · 35,900 already safe on your drives · 1,220 not backed up (14.3 GB)".
 - **Import missing**: copies the not-backed-up photos to a drive the user picks, keeping originals (HEIC, ProRAW, Live Photo pairs, videos) intact.
-- **Free up phone space** checklist: tells the user which photos are safe to delete on the phone, and the user does the deleting on the phone.
+- **Delete from phone**: removes chosen photos after copying and checking them on a drive.
 - A warning when **Optimize iPhone Storage** is on: some files on the phone are reduced stand-ins and the originals live in iCloud. Those are never counted as safe originals.
 
 Acceptance:
 - Phone shows up within a few seconds of trust being granted, and disappears cleanly when unplugged mid-scan without corrupting the index.
 - Safe/not-safe counts match a manual hash comparison on a test library.
 - Import is resumable and never overwrites an existing file.
-- No code path can issue a delete to the device (enforced by the AFC wrapper exposing read-only operations only, with a test).
+- Nothing is deleted from the phone unless every part of the photo has a checked copy (`remove::remove_copied`, with tests).
 
 ## Part 2: iPhone backups (later, best-effort)
 
