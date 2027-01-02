@@ -1,0 +1,9 @@
+This folder contains a compact extract of GeoNames cities15000, country names and
+admin-1 region names.
+
+GeoNames is licensed under Creative Commons Attribution 4.0:
+https://creativecommons.org/licenses/by/4.0/
+https://www.geonames.org/
+
+The extract keeps city name, coordinates, region, country and population so the
+app can turn GPS into place names with no network request.

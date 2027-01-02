@@ -3,3 +3,12 @@ __pycache__/
 .DS_Store
 /sample/
 /sample-data/
+/target/
+/app/node_modules/
+/app/dist/
+/app/src-tauri/target/
+/app/src-tauri/gen/
+*.dmg
+Lumen.app
+/lumen-sample/
+/lumen-sample-data/
