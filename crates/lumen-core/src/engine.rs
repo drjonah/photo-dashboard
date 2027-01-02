@@ -24,6 +24,7 @@ use crate::mover::{self, Work};
 use crate::phone;
 use crate::taste;
 use crate::scanner::{self, ScanCtl, ScanStatus};
+use crate::settings::Settings;
 use crate::thumbs::Thumbs;
 
 /// What is working on the drives. Scans wait in line; moves and deletions run alone.
@@ -88,7 +89,7 @@ impl Engine {
         let index = indexer::Ctl::default();
         index.paused.store(db.setting("index_paused")?.as_deref() == Some("1"), Ordering::SeqCst);
         let e = Self {
-            thumbs: Arc::new(Thumbs::new(&db.home)),
+            thumbs: Arc::new(Thumbs::new(&db.home, Settings::load(&db)?.previews)),
             model: Arc::new(Model::new(&db.home, db.setting("meaning")?.as_deref() == Some("1"))),
             finder: Default::default(),
             learned: Default::default(),
@@ -464,6 +465,75 @@ impl Engine {
         self.finder.grid(&self.db, &self.model, pile, filter)
     }
 
+    // ---- settings ----
+
+    /// The settings, and the space that what Lumen keeps takes up.
+    pub fn settings(&self) -> Result<Value> {
+        let size = |p: PathBuf| p.metadata().map_or(0, |m| m.len());
+        let (small, large) = self.thumbs.sizes();
+        let home = &self.db.home;
+        let index: u64 = ["library.db", "library.db-wal"].iter().map(|f| size(home.join(f))).sum();
+        Ok(json!({
+            "values": Settings::load(&self.db)?,
+            "home": home.to_string_lossy(),
+            "space": {
+                "small": small,
+                "large": large,
+                "index": index,
+                "model": size(self.model.weights()),
+                "free": drives::usage(home).map(|(total, used)| total.saturating_sub(used)),
+            },
+        }))
+    }
+
+    /// Change some settings and do what follows from it.
+    pub fn change_settings(&self, change: &Value) -> Result<()> {
+        let old = Settings::load(&self.db)?;
+        let new = old.with(change)?;
+        if new.similar == old.similar {
+            new.save(&self.db)?;
+        } else {
+            // A scan or a move would be working with the old groups.
+            self.alone(|_| {
+                new.save(&self.db)?;
+                library::regroup_similar(&self.db)
+            })?;
+        }
+        if new.previews != old.previews {
+            self.thumbs.set_cap(new.previews);
+        }
+        self.db.bump();
+        Ok(())
+    }
+
+    pub fn clear_previews(&self) {
+        self.thumbs.clear_large();
+        self.db.bump();
+    }
+
+    /// When the app starts: carry on looking at photos, and read the drives that are here if asked to.
+    pub fn start(&self) -> Result<()> {
+        self.start_index();
+        let here: Vec<i64> = self.connected.lock().iter().copied().collect();
+        self.read_again(&here)
+    }
+
+    /// Look for new photos on drives that were just plugged in, for those who want that. A drive
+    /// someone paused stays paused.
+    fn read_again(&self, drives: &[i64]) -> Result<()> {
+        if !Settings::load(&self.db)?.read_on_connect {
+            return Ok(());
+        }
+        for s in self.sources()? {
+            let id = s["id"].as_i64().unwrap_or(0);
+            if drives.contains(&id) && s["scan_state"] != "paused" {
+                // It can be gone again by now, and then there is nothing to read.
+                let _ = self.scan(id);
+            }
+        }
+        Ok(())
+    }
+
     // ---- what the app shows ----
 
     /// Cheap enough to ask for every second. `rev` changes when anything else should be read again.
@@ -471,21 +541,22 @@ impl Engine {
         self.finder.rest(Duration::from_secs(60));
         self.learn_soon()?;
         let here = self.plugged_in()?;
-        let came_back = {
+        let came_back: Vec<i64> = {
             let mut last = self.connected.lock();
             let changed = *last != here;
-            let new = here.difference(&last).count() > 0;
+            let new = here.difference(&last).copied().collect();
             *last = here;
             if changed {
                 self.db.bump();
             }
             new
         };
-        if came_back {
+        if !came_back.is_empty() {
             // A move that was cut off by unplugging is settled now. If something else is running,
             // the next start of the app does it.
             let _ = self.alone(|_| mover::recover(&self.db));
             self.start_index();
+            self.read_again(&came_back)?;
         }
         let b = self.busy.lock();
         Ok(json!({
@@ -503,6 +574,7 @@ impl Engine {
 
     pub fn state(&self) -> Result<Value> {
         let rev = self.db.rev();
+        let shots = Settings::load(&self.db)?.library_shots;
         let (trash, can_undo, favorites, trips): ((i64, i64), bool, i64, i64) = self.db.read(|c| {
             Ok((
                 c.query_row("SELECT COUNT(DISTINCT item), COALESCE(SUM(size),0) FROM trash WHERE status='moved'", [], |r| Ok((r.get(0)?, r.get(1)?)))?,
@@ -515,7 +587,8 @@ impl Engine {
             "rev": rev,
             "drives": self.drive_list()?,
             "piles": library::counts(&self.db)?,
-            "library": browse::count(&self.db)?,
+            "library": browse::count(&self.db, shots)?,
+            "hide_shots": !shots,
             "trash": {"count": trash.0, "bytes": trash.1},
             "can_undo": can_undo,
             "albums": albums::list_albums(&self.db)?,

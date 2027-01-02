@@ -8,11 +8,11 @@ import { api, pic, type Filter, type Point } from "../api";
 import { FilterBar, SearchBox } from "../Filters";
 import { num } from "../format";
 import { Page } from "../Page";
-import { go, look, say, setView, useAsk, usePref, useView } from "../store";
+import { go, look, say, setView, STREETS, useAsk, usePref, useView } from "../store";
 import { Empty, Icon } from "../ui";
 
 type Box = [number, number, number, number];
-const STREETS = "https://tiles.openfreemap.org/styles/dark";
+const STREET_STYLE = "https://tiles.openfreemap.org/styles/dark";
 const without = ({ q: _, ...rest }: Filter): Filter => rest;
 /** Where the map was left. */
 let spot: { center: [number, number]; zoom: number } | null = null;
@@ -86,7 +86,7 @@ export function spread(points: Point[], zoom: number): Point[] {
 
 export function MapPage() {
   const [view, onView] = useView("map");
-  const [streets, setStreets] = usePref("streets", false);
+  const [streets, setStreets] = usePref(STREETS.key, STREETS.first);
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const [area, setArea] = useState<{ box: Box | null; cell: number } | null>(null);
@@ -100,7 +100,7 @@ export function MapPage() {
     (async () => {
       let style: StyleSpecification | string;
       try {
-        style = streets ? STREETS : await prepare();
+        style = streets ? STREET_STYLE : await prepare();
       } catch (e) {
         return say(String(e), "bad");
       }

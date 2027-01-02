@@ -13,9 +13,11 @@ A dark studio: the photos carry the color, and everything else stays quiet.
 
 ## Window
 
-The sidebar is the only navigation: finding photos on top, cleaning up below, then Drives. Each page has a title with its count, a search field, one line of filters, and its content.
+The sidebar is the only navigation: finding photos on top, cleaning up below, then Drives. Settings is at the bottom. Each page has a title with its count, a search field, one line of filters, and its content.
 
-Drives has storage for each drive, folder rules, analysis, and Activity. The order of the drives decides which copy of a duplicate is kept, so they can be dragged into place.
+Drives has storage for each drive, folder rules, and Activity. The order of the drives decides which copy of a duplicate is kept, so they can be dragged into place.
+
+Settings says what each choice changes, and takes effect at once. What the engine needs to know is in [`settings.rs`](../crates/lumen-core/src/settings.rs). What only the window needs is a `Pref` in [`store.ts`](../app/src/store.ts). The rules that keep photos safe are not settings.
 
 A plugged-in iPhone appears under Drives while it is connected. Its photos use the same grid and viewer, but they can't be marked, since a phone has no To Delete folder: they are copied, and deleted once a copy was checked. A green check there means that the photo is on a drive.
 

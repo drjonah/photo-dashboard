@@ -6,25 +6,29 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::decode::{decode_rgb, video_frame, write_jpeg};
 
+/// A picture in the cache.
+struct Kept {
+    large: bool,
+    used: Option<std::time::SystemTime>,
+    size: u64,
+    path: PathBuf,
+}
+
 pub struct Thumbs {
     pub dir: PathBuf,
-    pub cap: u64,
+    /// The most space the pictures may take.
+    cap: AtomicU64,
     made: AtomicU64,
     slots: Slots,
 }
 
 impl Thumbs {
-    pub fn new(home: &Path) -> Self {
+    pub fn new(home: &Path, cap: u64) -> Self {
         let dir = home.join("thumbs");
         let _ = std::fs::create_dir_all(&dir);
-        let cap = std::env::var("LUMEN_THUMB_CAP")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(3_000_000_000)
-            .max(10_000_000);
         Self {
             dir,
-            cap,
+            cap: AtomicU64::new(cap),
             made: AtomicU64::new(0),
             slots: Slots::new(6),
         }
@@ -98,34 +102,55 @@ impl Thumbs {
 
     fn count(&self) {
         if self.made.fetch_add(1, Ordering::Relaxed) % 200 == 0 {
-            self.prune(None);
+            self.prune();
         }
     }
 
-    pub fn prune(&self, keep: Option<&std::collections::HashSet<String>>) {
-        let mut files = Vec::new();
-        let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|s| s.to_str()) != Some("jpg") {
-                continue;
+    pub fn set_cap(&self, cap: u64) {
+        self.cap.store(cap, Ordering::Relaxed);
+        self.prune();
+    }
+
+    fn files(&self) -> Vec<Kept> {
+        let rd = std::fs::read_dir(&self.dir).into_iter().flatten().flatten();
+        rd.filter_map(|e| {
+            let path = e.path();
+            if path.extension()? != "jpg" {
+                return None;
             }
-            let Ok(st) = p.metadata() else { continue };
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let (key, px) = stem.rsplit_once('-').unwrap_or((stem, "480"));
-            let px: u32 = px.parse().unwrap_or(480);
-            let orphan = keep.is_some_and(|k| !k.contains(key));
-            files.push((orphan, px > 1000, st.modified().ok(), st.len(), p));
-        }
-        let mut total: u64 = files.iter().map(|f| f.3).sum();
-        // Orphans first, then large previews, then whatever was used longest ago.
-        files.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
-        for (_, _, _, size, p) in files {
-            if total <= self.cap {
+            let (_, px) = path.file_stem()?.to_str()?.rsplit_once('-')?;
+            let large = px.parse::<u32>().ok()? > 1000;
+            let meta = e.metadata().ok()?;
+            Some(Kept { large, used: meta.modified().ok(), size: meta.len(), path })
+        })
+        .collect()
+    }
+
+    /// How much space the small pictures and the large ones take.
+    pub fn sizes(&self) -> (u64, u64) {
+        self.files().iter().fold((0, 0), |(small, large), f| if f.large { (small, large + f.size) } else { (small + f.size, large) })
+    }
+
+    /// Stay within the space allowed. Large pictures go first, then whatever was used longest ago.
+    fn prune(&self) {
+        let cap = self.cap.load(Ordering::Relaxed);
+        let mut files = self.files();
+        let mut total: u64 = files.iter().map(|f| f.size).sum();
+        files.sort_by_key(|f| (!f.large, f.used));
+        for f in files {
+            if total <= cap {
                 break;
             }
-            let _ = std::fs::remove_file(&p);
-            total = total.saturating_sub(size);
+            let _ = std::fs::remove_file(&f.path);
+            total -= f.size;
+        }
+    }
+
+    /// Large pictures are made again when a photo is opened. The small ones are all there is to see
+    /// of an unplugged drive, so they stay.
+    pub fn clear_large(&self) {
+        for f in self.files().into_iter().filter(|f| f.large) {
+            let _ = std::fs::remove_file(&f.path);
         }
     }
 }
@@ -163,5 +188,26 @@ impl Drop for Slot<'_> {
     fn drop(&mut self) {
         *self.0.free.lock() += 1;
         self.0.freed.notify_one();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_pictures_make_room_first() {
+        let home = tempfile::tempdir().unwrap();
+        let t = Thumbs::new(home.path(), 1000);
+        for (name, size) in [("a-480", 100), ("b-480", 100), ("a-2048", 400), ("b-4096", 400)] {
+            std::fs::write(t.dir.join(format!("{name}.jpg")), vec![0; size]).unwrap();
+        }
+        assert_eq!(t.sizes(), (200, 800));
+        t.set_cap(600);
+        assert_eq!(t.sizes(), (200, 400));
+        t.clear_large();
+        assert_eq!(t.sizes(), (200, 0));
+        t.set_cap(150);
+        assert_eq!(t.sizes(), (100, 0));
     }
 }

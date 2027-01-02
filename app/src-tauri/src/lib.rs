@@ -23,7 +23,7 @@ fn open() -> Result<Engine, String> {
         Engine::open_app(default_home())
     }?;
     phone::watch(&engine);
-    engine.start_index();
+    engine.start()?;
     Ok(engine)
 }
 
@@ -287,6 +287,34 @@ async fn use_meaning(app: State<'_, Opened>, on: bool) -> Answer {
     go(app, move |e| Ok(json!(e.use_meaning(on)?))).await
 }
 
+// ---- settings ----
+
+#[tauri::command]
+async fn settings<R: Runtime>(handle: AppHandle<R>, app: State<'_, Opened>) -> Answer {
+    go(app, move |e| {
+        let mut all = e.settings()?;
+        all["version"] = json!(handle.package_info().version.to_string());
+        Ok(all)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn change_settings(app: State<'_, Opened>, change: Value) -> Answer {
+    go(app, move |e| Ok(json!(e.change_settings(&change)?))).await
+}
+
+#[tauri::command]
+async fn clear_previews(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(e.clear_previews()))).await
+}
+
+/// Show the folder with the index and the small pictures.
+#[tauri::command]
+async fn reveal_home(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(export::reveal(&e.db.home)?))).await
+}
+
 // ---- favorites and albums ----
 
 #[tauri::command]
@@ -369,7 +397,7 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, review, trash, log, trips, original,
             decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, move_marked, restore, empty_trash, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
-            index_pause, use_meaning, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,
+            index_pause, use_meaning, settings, change_settings, clear_previews, reveal_home, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,
             phone::phone_open, phone::phone_grid, phone::phone_item, phone::phone_clip, phone::phone_copy, phone::phone_delete
         ])
 }
