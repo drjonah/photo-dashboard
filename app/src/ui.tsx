@@ -11,6 +11,7 @@ const paths = {
   map: "M3 5.2l4.7-1.7 4.6 1.7L17 3.5v11.3l-4.7 1.7-4.6-1.7L3 16.5zM7.7 3.5v11.3M12.3 5.2v11.3",
   copies: "M7 7h9.5v9.5H7zM13 7V3.5H3.5V13H7",
   similar: "M7.5 15a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12.5 15a5 5 0 1 0 0-10 5 5 0 0 0 0 10z",
+  phone: "M6 2h8v12H6zM9 4.2h2M10 14v4",
   screen: "M6 2.8h8v14.4H6zM9 15h2",
   idea: "M7.5 14.3h5M8.3 17h3.4M7.6 14.3c0-1.9-2.4-2.8-2.4-6a4.8 4.8 0 0 1 9.6 0c0 3.2-2.4 4.1-2.4 6",
   rest: "M3.5 3.5h5v5h-5zM11.5 3.5h5v5h-5zM3.5 11.5h5v5h-5zM11.5 11.5h5v5h-5z",
@@ -131,12 +132,17 @@ export function Empty({ icon, title, children }: { icon: IconName; title: string
   );
 }
 
-/** A button that asks once more in place before doing something that can't be taken back. */
-export function Confirm({ children, ask, yes, onYes, className = "btn", disabled }: { children: ReactNode; ask: string; yes: string; onYes: () => void; className?: string; disabled?: boolean }) {
+/** A button that asks once more in place, also when its key `hot` is pressed, before doing something that can't be taken back. */
+export function Confirm({ children, ask, yes, onYes, className = "btn", disabled, hot, title }: { children: ReactNode; ask: string; yes: string; onYes: () => void; className?: string; disabled?: boolean; hot?: string; title?: string }) {
   const [asking, setAsking] = useState(false);
   // The answer appears under the pointer, so a double click must not give it.
   const [ready, setReady] = useState(false);
   const no = useRef<HTMLButtonElement>(null);
+  useKeys((e) => {
+    if (e.key !== hot || e.metaKey || e.ctrlKey || asking || disabled) return;
+    setAsking(true);
+    return true;
+  }, !!hot);
   useLayoutEffect(() => {
     if (!asking) return;
     no.current?.focus();
@@ -146,7 +152,7 @@ export function Confirm({ children, ask, yes, onYes, className = "btn", disabled
   }, [asking]);
   if (!asking) {
     return (
-      <button className={className} disabled={disabled} onClick={() => setAsking(true)}>
+      <button className={className} disabled={disabled} title={title} onClick={() => setAsking(true)}>
         {children}
       </button>
     );

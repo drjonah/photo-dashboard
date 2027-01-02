@@ -83,6 +83,19 @@ impl Thumbs {
         }
     }
 
+    /// Keep a JPEG that was made elsewhere. Written under another name first, like `write_jpeg`.
+    pub fn put(&self, key: &str, px: u32, jpeg: &[u8]) -> Option<PathBuf> {
+        let out = self.path_for(key, px);
+        static N: AtomicU64 = AtomicU64::new(0);
+        let tmp = out.with_extension(format!("{}-p{}.tmp", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        if std::fs::write(&tmp, jpeg).and_then(|_| std::fs::rename(&tmp, &out)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return None;
+        }
+        self.count();
+        Some(out)
+    }
+
     fn count(&self) {
         if self.made.fetch_add(1, Ordering::Relaxed) % 200 == 0 {
             self.prune(None);

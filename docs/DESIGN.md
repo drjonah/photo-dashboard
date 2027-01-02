@@ -17,6 +17,8 @@ The sidebar is the only navigation: finding photos on top, cleaning up below, th
 
 Drives has storage for each drive, folder rules, analysis, and Activity. The order of the drives decides which copy of a duplicate is kept, so they can be dragged into place.
 
+A plugged-in iPhone appears under Drives while it is connected. Its photos use the same grid and viewer, but they can't be marked, since a phone has no To Delete folder: they are copied, and deleted once a copy was checked. A green check there means that the photo is on a drive.
+
 ## Color
 
 The values are at the top of [`styles.css`](../app/src/styles.css). Amber means selected or active. Red means deletion and nothing else. Green means kept.

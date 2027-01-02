@@ -1,6 +1,8 @@
 //! The window around the engine. Every command runs off the main thread, so the app never freezes
 //! while a drive is slow to answer.
 
+mod phone;
+
 use lumen_core::engine::Engine;
 use lumen_core::{albums, browse, default_home, events, export, library, mover, sample};
 use serde_json::{json, Value};
@@ -20,6 +22,7 @@ fn open() -> Result<Engine, String> {
     } else {
         Engine::open_app(default_home())
     }?;
+    phone::watch(&engine);
     engine.start_index();
     Ok(engine)
 }
@@ -328,7 +331,9 @@ pub fn picture(app: &Opened, path: &str) -> Option<Vec<u8>> {
     let mut parts = path.trim_start_matches('/').split('/');
     let id = parts.next()?.parse().ok()?;
     let px: u32 = parts.next()?.parse().ok().filter(|px| [480, 2048, 4096].contains(px))?;
-    let file = app.wait().as_ref().ok()?.thumb_path(id, px).ok()??;
+    let engine = app.wait().as_ref().ok()?;
+    // Photos on a phone have numbers below zero.
+    let file = if id < 0 { engine.phone_picture(id, px) } else { engine.thumb_path(id, px) }.ok()??;
     std::fs::read(file).ok()
 }
 
@@ -364,7 +369,8 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, review, trash, log, trips, original,
             decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, move_marked, restore, empty_trash, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
-            index_pause, use_meaning, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove
+            index_pause, use_meaning, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,
+            phone::phone_open, phone::phone_grid, phone::phone_item, phone::phone_clip, phone::phone_copy, phone::phone_delete
         ])
 }
 

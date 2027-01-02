@@ -188,6 +188,10 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
         if (!selected.size) return;
         onSelect(new Set());
         return true;
+    }
+    // Photos on a phone aren't in the library, so they can't be marked or kept there.
+    if (grid.ids[0] < 0) return;
+    switch (e.key) {
       case "d": case "Backspace": case "Delete":
         if (ids.length) decide(ids, "delete").then(() => onSelect(new Set()));
         return true;

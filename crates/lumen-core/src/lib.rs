@@ -23,6 +23,7 @@ pub mod model;
 pub mod mover;
 pub mod mp4;
 pub mod phash;
+pub mod phone;
 pub mod places;
 pub mod recommend;
 pub mod sample;

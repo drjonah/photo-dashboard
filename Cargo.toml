@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/lumen-core", "app/src-tauri"]
+members = ["crates/lumen-core", "crates/lumen-phone", "app/src-tauri"]
 
 [workspace.package]
 edition = "2021"
@@ -9,6 +9,7 @@ version = "1.0.0"
 
 [workspace.dependencies]
 lumen-core = { path = "crates/lumen-core" }
+lumen-phone = { path = "crates/lumen-phone" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -37,4 +38,7 @@ opt-level = 2
 debug = false
 
 [profile.dev.package.lumen-core]
+opt-level = 1
+
+[profile.dev.package.lumen-phone]
 opt-level = 1
