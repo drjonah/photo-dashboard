@@ -636,58 +636,168 @@ pub fn counts(db: &Db) -> Result<Value> {
     })
 }
 
-pub fn items(db: &Db, pile: &str, offset: i64, limit: i64) -> Result<Value> {
-    db.with(|c| {
-        let pred = if pile == "marked" {
-            format!("{ITEM} AND decision='delete'")
+pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) {
+    use rusqlite::types::Value as V;
+    let mut where_ = vec![if pile == "marked" {
+        format!("{ITEM} AND decision='delete'")
+    } else if pile == "library" {
+        ITEM.to_string()
+    } else {
+        OPEN.to_string()
+    }];
+    let mut args: Vec<V> = Vec::new();
+    if let Some(pred) = pile_pred(pile) {
+        where_.push(pred);
+    }
+    if let Some(ids) = f.get("sources").and_then(|v| v.as_array()) {
+        if ids.is_empty() {
+            where_.push("0".into());
         } else {
-            let p = pile_pred(pile).unwrap_or_else(|| "1".into());
-            format!("{OPEN} AND {p}")
-        };
-        let total: i64 = c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {pred}"), [], |r| r.get(0))?;
+            let marks = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            where_.push(format!("source IN ({marks})"));
+            for id in ids {
+                args.push(V::Integer(id.as_i64().unwrap_or(0)));
+            }
+        }
+    }
+    if let Some(folder) = f.get("folder").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        where_.push("instr(lower(dir), lower(?))>0".into());
+        args.push(V::Text(folder.into()));
+    }
+    if let Some(from) = f.get("from").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        where_.push("taken>=?".into());
+        args.push(V::Text(from.into()));
+    }
+    if let Some(to) = f.get("to").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        where_.push("substr(taken,1,10)<=?".into());
+        args.push(V::Text(to.into()));
+    }
+    if let Some(kind) = f.get("kind").and_then(|v| v.as_str()) {
+        if kind == "photo" || kind == "video" {
+            where_.push("kind=?".into());
+            args.push(V::Text(kind.into()));
+        }
+    }
+    if let Some(min) = f.get("min_size").and_then(|v| v.as_i64()).filter(|n| *n > 0) {
+        where_.push("item_size>=?".into());
+        args.push(V::Integer(min));
+    }
+    match f.get("camera").and_then(|v| v.as_str()) {
+        Some("-") => where_.push("camera IS NULL".into()),
+        Some(cam) if !cam.is_empty() => {
+            where_.push("camera=?".into());
+            args.push(V::Text(cam.into()));
+        }
+        _ => {}
+    }
+    match f.get("place").and_then(|v| v.as_str()) {
+        Some("yes") => where_.push("lat IS NOT NULL".into()),
+        Some("no") => where_.push("lat IS NULL".into()),
+        _ => {}
+    }
+    if f.get("safe").and_then(|v| v.as_bool()).unwrap_or(false) || f.get("safe").and_then(|v| v.as_i64()) == Some(1) {
+        where_.push("safe_extra=1".into());
+    }
+    if let Some(q) = f.get("q").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        let today = chrono::Local::now().date_naive();
+        let (extra, extra_args) = crate::search::clause(q, today, &[]);
+        if !extra.is_empty() {
+            where_.push(extra);
+            for a in extra_args {
+                args.push(V::Text(a));
+            }
+        }
+    }
+    (where_.join(" AND "), args)
+}
+
+fn sort_sql(sort: &str) -> &'static str {
+    match sort {
+        "new" => "taken DESC, id DESC",
+        "old" => "taken, id",
+        _ => "item_size DESC, id",
+    }
+}
+
+pub fn items(db: &Db, pile: &str, offset: i64, limit: i64) -> Result<Value> {
+    items_filtered(db, pile, &json!({}), "big", offset, limit)
+}
+
+pub fn items_filtered(db: &Db, pile: &str, f: &Value, sort: &str, offset: i64, limit: i64) -> Result<Value> {
+    let (w, args) = pile_sql(pile, f);
+    db.with(|c| {
+        let total: i64 = c.query_row(
+            &format!("SELECT COUNT(*) FROM files WHERE {w}"),
+            rusqlite::params_from_iter(args.iter()),
+            |r| r.get(0),
+        )?;
         let mut stmt = c.prepare(&format!(
-            "SELECT * FROM files WHERE {pred} ORDER BY item_size DESC, id LIMIT ?1 OFFSET ?2"
+            "SELECT * FROM files WHERE {w} ORDER BY {} LIMIT ? OFFSET ?",
+            sort_sql(sort)
         ))?;
-        let rows: Vec<Value> = stmt
-            .query_map(params![limit.max(1), offset.max(0)], file_from_row)?
+        let mut qargs = args.clone();
+        qargs.push(rusqlite::types::Value::Integer(limit.max(1)));
+        qargs.push(rusqlite::types::Value::Integer(offset.max(0)));
+        let rows: Vec<FileRow> = stmt
+            .query_map(rusqlite::params_from_iter(qargs.iter()), file_from_row)?
             .filter_map(|r| r.ok())
-            .map(|r| public(&r))
             .collect();
-        Ok(json!({"items": rows, "total": total}))
+        let mut out: Vec<Value> = rows.iter().map(public).collect();
+        let keepers: Vec<i64> = rows.iter().filter_map(|r| r.keeper).collect();
+        let mut where_kept = HashMap::new();
+        for id in keepers {
+            if let Some(k) = c.query_row("SELECT source, dir FROM files WHERE id=?1", [id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            }).optional()? {
+                where_kept.insert(id, k);
+            }
+        }
+        for o in &mut out {
+            if let Some(kid) = o["keeper"].as_i64() {
+                if let Some((src, dir)) = where_kept.get(&kid) {
+                    o["keeper_source"] = json!(src);
+                    o["keeper_dir"] = json!(dir);
+                }
+            }
+        }
+        Ok(json!({"items": out, "total": total}))
     })
 }
 
 pub fn groups(db: &Db, similar: bool, offset: i64, limit: i64) -> Result<Value> {
-    if similar {
-        let pile = items(db, "sim", 0, 100_000)?;
-        let mut keys: Vec<i64> = pile["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|i| i["similar"].as_i64())
-            .collect();
-        keys.sort();
-        keys.dedup();
-        let total = keys.len() as i64;
-        let slice: Vec<_> = keys.into_iter().skip(offset as usize).take(limit as usize).collect();
-        let mut groups = Vec::new();
-        for k in slice {
-            groups.push(similar_group(db, k)?);
-        }
-        return Ok(json!({"total": total, "groups": groups}));
-    }
-    db.with(|c| {
-        let pred = pile_pred("dup").unwrap();
+    groups_filtered(db, similar, &json!({}), "big", offset, limit)
+}
+
+pub fn groups_filtered(db: &Db, similar: bool, f: &Value, sort: &str, offset: i64, limit: i64) -> Result<Value> {
+    let pile = if similar { "sim" } else { "dup" };
+    let (w, args) = pile_sql(pile, f);
+    let order = match sort {
+        "new" => "MAX(taken) DESC",
+        "old" => "MIN(taken)",
+        _ => "MAX(item_size)*COUNT(*) DESC",
+    };
+    let key_col = if similar { "similar" } else { "full" };
+    let raw = db.with(|c| {
         let total: i64 = c.query_row(
-            &format!("SELECT COUNT(DISTINCT full) FROM files WHERE {OPEN} AND {pred}"),
-            [],
+            &format!("SELECT COUNT(DISTINCT {key_col}) FROM files WHERE {w}"),
+            rusqlite::params_from_iter(args.iter()),
             |r| r.get(0),
         )?;
         let mut stmt = c.prepare(&format!(
-            "SELECT full FROM files WHERE {OPEN} AND {pred} GROUP BY full ORDER BY MAX(item_size)*COUNT(*) DESC, full LIMIT ?1 OFFSET ?2"
+            "SELECT {key_col} FROM files WHERE {w} GROUP BY {key_col} ORDER BY {order}, {key_col} LIMIT ? OFFSET ?"
         ))?;
+        let mut qargs = args.clone();
+        qargs.push(rusqlite::types::Value::Integer(limit.max(1)));
+        qargs.push(rusqlite::types::Value::Integer(offset.max(0)));
+        if similar {
+            let keys: Vec<i64> = stmt
+                .query_map(rusqlite::params_from_iter(qargs.iter()), |r| r.get(0))?
+                .filter_map(|r| r.ok())
+                .collect();
+            return Ok(json!({"total": total, "keys": keys}));
+        }
         let keys: Vec<String> = stmt
-            .query_map(params![limit, offset], |r| r.get(0))?
+            .query_map(rusqlite::params_from_iter(qargs.iter()), |r| r.get(0))?
             .filter_map(|r| r.ok())
             .collect();
         let mut groups = Vec::new();
@@ -699,7 +809,247 @@ pub fn groups(db: &Db, similar: bool, offset: i64, limit: i64) -> Result<Value> 
             groups.push(json!({"key": k, "items": items}));
         }
         Ok(json!({"total": total, "groups": groups}))
+    })?;
+    if similar {
+        let keys = raw["keys"].as_array().cloned().unwrap_or_default();
+        let mut groups = Vec::new();
+        for k in keys {
+            if let Some(id) = k.as_i64() {
+                groups.push(similar_group(db, id)?);
+            }
+        }
+        return Ok(json!({"total": raw["total"], "groups": groups}));
+    }
+    Ok(raw)
+}
+
+pub fn cameras(db: &Db, pile: &str) -> Result<Value> {
+    let (w, args) = pile_sql(pile, &json!({}));
+    db.with(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT camera, COUNT(*) n FROM files WHERE {w} GROUP BY camera ORDER BY n DESC LIMIT 40"
+        ))?;
+        let rows: Vec<Value> = stmt
+            .query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                Ok(json!({"camera": r.get::<_, Option<String>>(0)?, "n": r.get::<_, i64>(1)?}))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(json!(rows))
     })
+}
+
+pub fn points(db: &Db, pile: &str, f: &Value, cell: f64) -> Result<Value> {
+    let (w, mut args) = pile_sql(pile, f);
+    let cell = cell.max(1e-5);
+    args.push(rusqlite::types::Value::Real(cell * 0.7));
+    args.push(rusqlite::types::Value::Real(cell));
+    db.with(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT AVG(lat) lat, AVG(lon) lon, COUNT(*) n, MAX(id) id FROM files WHERE {w} AND lat IS NOT NULL GROUP BY CAST((lat+90)/? AS INT), CAST((lon+180)/? AS INT) ORDER BY n DESC LIMIT 400"
+        ))?;
+        let rows: Vec<Value> = stmt
+            .query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                Ok(json!({"lat": r.get::<_, f64>(0)?, "lon": r.get::<_, f64>(1)?, "n": r.get::<_, i64>(2)?, "id": r.get::<_, i64>(3)?}))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(json!(rows))
+    })
+}
+
+pub fn extent(db: &Db, pile: &str, f: &Value) -> Result<Value> {
+    let (w, args) = pile_sql(pile, f);
+    db.with(|c| {
+        c.query_row(
+            &format!("SELECT COUNT(*) total, COUNT(lat) n, MIN(lon) west, MIN(lat) south, MAX(lon) east, MAX(lat) north FROM files WHERE {w}"),
+            rusqlite::params_from_iter(args.iter()),
+            |r| {
+                Ok(json!({
+                    "total": r.get::<_, i64>(0)?,
+                    "n": r.get::<_, i64>(1)?,
+                    "west": r.get::<_, Option<f64>>(2)?,
+                    "south": r.get::<_, Option<f64>>(3)?,
+                    "east": r.get::<_, Option<f64>>(4)?,
+                    "north": r.get::<_, Option<f64>>(5)?,
+                }))
+            },
+        )
+        .map_err(Into::into)
+    })
+}
+
+pub fn storage(db: &Db) -> Result<HashMap<i64, Value>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT source, is_extra, shot, SUM(item_size) b FROM files WHERE {ITEM} GROUP BY 1,2,3"
+        ))?;
+        let mut out: HashMap<i64, (i64, i64, i64)> = HashMap::new();
+        for r in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))? {
+            let (source, extra, shot, bytes) = r?;
+            let e = out.entry(source).or_insert((0, 0, 0));
+            if extra != 0 {
+                e.0 += bytes;
+            } else if shot != 0 {
+                e.1 += bytes;
+            } else {
+                e.2 += bytes;
+            }
+        }
+        Ok(out
+            .into_iter()
+            .map(|(k, (dup, shot, rest))| (k, json!({"dup": dup, "shot": shot, "rest": rest})))
+            .collect())
+    })
+}
+
+fn ancestors(dir: &str) -> Vec<String> {
+    if dir.is_empty() {
+        return vec![String::new()];
+    }
+    let mut out = vec![String::new()];
+    let mut cur = String::new();
+    for part in dir.split('/') {
+        if !cur.is_empty() {
+            cur.push('/');
+        }
+        cur.push_str(part);
+        out.push(cur.clone());
+    }
+    out
+}
+
+pub fn folder_matches(db: &Db) -> Result<Vec<Value>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT id, source, dir, keeper, safe_extra, item_size, decision FROM files WHERE {ITEM} AND decision IS NOT 'delete'"
+        ))?;
+        let rows: Vec<(i64, i64, String, Option<i64>, i64, i64, Option<String>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
+            .filter_map(|r| r.ok())
+            .collect();
+        let at: HashMap<i64, (i64, String)> = rows.iter().map(|r| (r.0, (r.1, r.2.clone()))).collect();
+        let mut total: HashMap<(i64, String), i64> = HashMap::new();
+        let mut clear: HashMap<(i64, String), i64> = HashMap::new();
+        let mut size: HashMap<(i64, String), i64> = HashMap::new();
+        let mut partner: HashMap<(i64, String), HashMap<(i64, String), i64>> = HashMap::new();
+        for r in &rows {
+            let k = if r.4 != 0 && r.6.is_none() { r.3.and_then(|id| at.get(&id).cloned()) } else { None };
+            for a in ancestors(&r.2) {
+                let f = (r.1, a.clone());
+                *total.entry(f.clone()).or_insert(0) += 1;
+                if let Some(ref keeper) = k {
+                    if !(keeper.0 == r.1 && drives::inside(&keeper.1, &a)) {
+                        *clear.entry(f.clone()).or_insert(0) += 1;
+                        *size.entry(f.clone()).or_insert(0) += r.5;
+                        *partner.entry(f).or_default().entry(keeper.clone()).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        let mut ranked: Vec<_> = clear.iter().map(|(f, n)| (f.clone(), *n)).collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then(b.0 .1.len().cmp(&a.0 .1.len())));
+        let mut out = Vec::new();
+        for (f, n) in ranked {
+            if n < 3 || n * 2 < *total.get(&f).unwrap_or(&0) {
+                continue;
+            }
+            if out.iter().any(|o: &Value| {
+                o["source"] == f.0
+                    && (drives::inside(o["dir"].as_str().unwrap_or(""), &f.1)
+                        || drives::inside(&f.1, o["dir"].as_str().unwrap_or("")))
+            }) {
+                continue;
+            }
+            let partners = partner.get(&f).cloned().unwrap_or_default();
+            let ((ks, kd), _) = partners.iter().max_by_key(|(_, n)| *n).map(|(k, n)| (k.clone(), *n)).unwrap_or(((0, String::new()), 0));
+            out.push(json!({
+                "source": f.0, "dir": f.1, "total": total.get(&f).copied().unwrap_or(0),
+                "clear": n, "bytes": size.get(&f).copied().unwrap_or(0),
+                "keeper_source": ks, "keeper_dir": kd, "keeper_folders": partners.len()
+            }));
+        }
+        Ok(out)
+    })
+}
+
+fn folder_rows(db: &Db, source: i64, folder: &str) -> Result<Vec<FileRow>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT * FROM files WHERE {ITEM} AND source=?1 AND decision IS NOT 'delete' ORDER BY taken, id"
+        ))?;
+        let rows: Vec<FileRow> = stmt
+            .query_map([source], file_from_row)?
+            .filter_map(|r| r.ok())
+            .filter(|r| drives::inside(&r.dir, folder))
+            .collect();
+        Ok(rows)
+    })
+}
+
+pub fn folder_detail(db: &Db, source: i64, folder: &str, limit: i64) -> Result<Value> {
+    let rows = folder_rows(db, source, folder)?;
+    let mut kept = HashMap::new();
+    for r in &rows {
+        if let Some(k) = r.keeper {
+            if let Ok(row) = db.with(|c| Ok(c.query_row("SELECT * FROM files WHERE id=?1", [k], file_from_row).optional()?)) {
+                if let Some(row) = row {
+                    kept.insert(k, row);
+                }
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    let mut clear = 0i64;
+    let mut size = 0i64;
+    for r in &rows {
+        let k = r.keeper.and_then(|id| kept.get(&id));
+        let ok = r.safe_extra != 0
+            && r.decision.is_none()
+            && k.is_some()
+            && !k.is_some_and(|k| k.source == source && drives::inside(&k.dir, folder));
+        if ok {
+            clear += 1;
+            size += r.item_size;
+        }
+        if (pairs.len() as i64) < limit {
+            let why = if ok {
+                "copy"
+            } else if r.copies == 1 {
+                "only"
+            } else if r.protected != 0 {
+                "protected"
+            } else {
+                "kept"
+            };
+            pairs.push(json!({"item": public(r), "keeper": if ok { k.map(public) } else { None }, "why": why}));
+        }
+    }
+    Ok(json!({"source": source, "dir": folder, "total": rows.len(), "clear": clear, "bytes": size, "pairs": pairs}))
+}
+
+pub fn mark_folder(db: &Db, source: i64, folder: &str) -> Result<i64> {
+    let rows = folder_rows(db, source, folder)?;
+    let mut kept = HashMap::new();
+    for r in &rows {
+        if let Some(k) = r.keeper {
+            if let Ok(Some(row)) = db.with(|c| Ok(c.query_row("SELECT * FROM files WHERE id=?1", [k], file_from_row).optional()?)) {
+                kept.insert(k, row);
+            }
+        }
+    }
+    let ids: Vec<i64> = rows
+        .iter()
+        .filter(|r| {
+            r.safe_extra != 0
+                && r.decision.is_none()
+                && r.keeper.is_some_and(|k| {
+                    kept.get(&k).is_some_and(|kept| !(kept.source == source && drives::inside(&kept.dir, folder)))
+                })
+        })
+        .map(|r| r.id)
+        .collect();
+    decide(db, &ids, Some("delete"), false)
 }
 
 #[allow(dead_code)]

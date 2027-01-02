@@ -11,6 +11,21 @@ use crate::library::ITEM;
 use crate::places;
 use crate::vision;
 
+pub fn status(db: &Db) -> Result<serde_json::Value> {
+    db.with(|c| {
+        let photos: i64 = c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {ITEM} AND kind IN ('photo','video')"), [], |r| r.get(0))?;
+        let placed: i64 = c.query_row("SELECT COUNT(*) FROM places", [], |r| r.get(0))?;
+        let seen: i64 = c.query_row("SELECT COUNT(*) FROM vision", [], |r| r.get(0))?;
+        Ok(serde_json::json!({
+            "running": false,
+            "photos": photos,
+            "places": placed,
+            "vision": seen,
+            "pending": (photos - seen).max(0),
+        }))
+    })
+}
+
 pub fn run(db: &Db) -> Result<()> {
     places_pass(db)?;
     vision_pass(db)?;

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "lumen-scaffold",
-  "version": "0.1.0",
+  "productName": "Lumen",
+  "version": "1.0.0",
   "identifier": "com.lumen.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,13 +12,21 @@
   "app": {
     "windows": [
       {
-        "title": "lumen-scaffold",
-        "width": 800,
-        "height": 600
+        "title": "Lumen",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 960,
+        "minHeight": 640,
+        "backgroundColor": "#121212",
+        "devtools": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
     }
   },
   "bundle": {
@@ -30,6 +38,9 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
   }
 }

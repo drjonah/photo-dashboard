@@ -1,7 +1,7 @@
 //! SQLite index. Same tables as the Python app so a first-run import keeps
 //! drives, hashes, decisions, history, favorites, albums and events.
 
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::{ReentrantMutex, ReentrantMutexGuard};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -114,7 +114,7 @@ fn dirs_home() -> PathBuf {
 
 pub struct Db {
     pub home: PathBuf,
-    conn: Mutex<Connection>,
+    conn: ReentrantMutex<Connection>,
     pub rev: AtomicU64,
 }
 
@@ -128,7 +128,7 @@ impl Db {
         migrate(&conn)?;
         Ok(Self {
             home,
-            conn: Mutex::new(conn),
+            conn: ReentrantMutex::new(conn),
             rev: AtomicU64::new(0),
         })
     }
@@ -141,7 +141,7 @@ impl Db {
         self.rev.load(Ordering::SeqCst)
     }
 
-    pub fn lock(&self) -> MutexGuard<'_, Connection> {
+    pub fn lock(&self) -> ReentrantMutexGuard<'_, Connection> {
         self.conn.lock()
     }
 

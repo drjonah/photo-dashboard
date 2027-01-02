@@ -12,3 +12,4 @@ __pycache__/
 Lumen.app
 /lumen-sample/
 /lumen-sample-data/
+app/src-tauri/icons/icon.iconset/

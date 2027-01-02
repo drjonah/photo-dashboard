@@ -27,17 +27,19 @@ pub fn on_this_day_keys(today: NaiveDate) -> Vec<(u32, u32)> {
 }
 
 fn online_ids(db: &Db) -> Result<std::collections::HashSet<i64>> {
-    db.with(|c| {
-        let mut stmt = c.prepare("SELECT id, volume, rel FROM sources")?;
-        let mut set = std::collections::HashSet::new();
-        for r in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
-            let (id, v, rel) = r?;
-            if drives::root(&v, &rel, false).is_some() {
-                set.insert(id);
-            }
+    db.with(online_ids_conn)
+}
+
+fn online_ids_conn(c: &rusqlite::Connection) -> Result<std::collections::HashSet<i64>> {
+    let mut stmt = c.prepare("SELECT id, volume, rel FROM sources")?;
+    let mut set = std::collections::HashSet::new();
+    for r in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+        let (id, v, rel) = r?;
+        if drives::root(&v, &rel, false).is_some() {
+            set.insert(id);
         }
-        Ok(set)
-    })
+    }
+    Ok(set)
 }
 
 fn browse_public(r: &FileRow, online: &std::collections::HashSet<i64>, drive: &str) -> Value {
@@ -81,10 +83,10 @@ pub fn items(db: &Db, q: &str, offset: i64, limit: i64, day: Option<&str>) -> Re
         if let Some(d) = day_owned {
             qargs.push(Box::new(d));
         }
-        qargs.push(Box::new(limit.max(1).min(500)));
+        qargs.push(Box::new(limit.max(1)));
         qargs.push(Box::new(offset.max(0)));
         let refs: Vec<&dyn rusqlite::ToSql> = qargs.iter().map(|b| b.as_ref()).collect();
-        let online = online_ids(db)?;
+        let online = online_ids_conn(c)?;
         let names: std::collections::HashMap<i64, String> = {
             let mut ns = c.prepare("SELECT id, name FROM sources")?;
             let mapped = ns.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -194,7 +196,7 @@ pub fn on_this_day(db: &Db, today: NaiveDate) -> Result<Value> {
         let sql = format!("SELECT * FROM files WHERE {ITEM} AND ({}) ORDER BY {WHEN} DESC, id DESC", bits.join(" OR "));
         let mut stmt = c.prepare(&sql)?;
         let refs: Vec<&dyn rusqlite::ToSql> = args.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
-        let online = online_ids(db)?;
+        let online = online_ids_conn(c)?;
         let names: std::collections::HashMap<i64, String> = {
             let mut ns = c.prepare("SELECT id, name FROM sources")?;
             let mapped = ns.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;

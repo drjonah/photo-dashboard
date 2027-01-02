@@ -57,7 +57,7 @@ pub fn open_sample(repo: &Path) -> Result<Engine> {
     let root = repo.join("lumen-sample");
     let home = repo.join("lumen-sample-data");
     let (main, old) = build(&root, &home)?;
-    let engine = Engine::open(&home)?;
+    let engine = Engine::open_with(&home, true)?;
     if engine.sources()?.is_empty() {
         engine.add_drive(&main, Some("Main library"))?;
         engine.add_drive(&old, Some("Old Seagate"))?;
