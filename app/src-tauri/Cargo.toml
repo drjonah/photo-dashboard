@@ -1,0 +1,22 @@
+[package]
+name = "lumen"
+version = "1.0.0"
+description = "Lumen photo library"
+authors = ["Jonah Lysne"]
+edition = "2021"
+
+[lib]
+name = "lumen_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+lumen-core = { workspace = true }
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+serde_json = "1"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
