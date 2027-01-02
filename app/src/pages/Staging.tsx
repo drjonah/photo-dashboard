@@ -79,12 +79,7 @@ export function Staging() {
         )
       }
     >
-      {held.length > 0 && (
-        <div className="held">
-          <header><b>Left alone</b><span className="grow" /><IconButton icon="close" label="Close" onClick={() => setHeld([])} /></header>
-          {held.map((h, i) => <p key={i}><span title={h.path}>{h.path}</span><small>{h.why}</small></p>)}
-        </div>
-      )}
+      <LeftAlone held={held} onClose={() => setHeld([])} />
       {!grid ? <div className="fill" /> : grid.ids.length ? (
         <PhotoGrid plain grid={grid} page="staging" size={size} byDay={false} selected={selected} onSelect={setSelected} />
       ) : (
@@ -94,6 +89,17 @@ export function Staging() {
         </Empty>
       )}
     </Page>
+  );
+}
+
+/** What a job didn't touch, and why. */
+export function LeftAlone({ held, onClose }: { held: Held[]; onClose: () => void }) {
+  if (!held.length) return null;
+  return (
+    <div className="held">
+      <header><b>Left alone</b><span className="grow" /><IconButton icon="close" label="Close" onClick={onClose} /></header>
+      {held.map((h, i) => <p key={i}><span title={h.path}>{h.path}</span><small>{h.why}</small></p>)}
+    </div>
   );
 }
 

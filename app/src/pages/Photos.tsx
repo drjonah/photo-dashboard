@@ -49,7 +49,7 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
     if (!grid.ids.length) {
       if (narrowed) {
         return <Empty icon="search" title="Nothing matches">
-          {view.filter.q && meaning && !meaning.on && <p>Lumen can also search by what a photo looks like. <button className="link" onClick={() => go("drives")}>Turn it on in Drives</button></p>}
+          {view.filter.q && meaning && !meaning.on && <p>Lumen can also search by what a photo looks like. <button className="link" onClick={() => go("settings")}>Turn it on in Settings</button></p>}
           <button className="btn" onClick={() => setView({ filter: {} })}>Clear filters</button>
         </Empty>;
       }

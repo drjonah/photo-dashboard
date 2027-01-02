@@ -10,6 +10,7 @@ use crate::db::Db;
 use crate::drives;
 use crate::error::{Error, Result};
 use crate::recommend;
+use crate::settings::Settings;
 
 pub const ITEM: &str = "state='ok' AND parent IS NULL AND kind!='sidecar'";
 /// One of each photo: what the library shows, so that backups don't fill it with repeats.
@@ -377,7 +378,7 @@ pub fn regroup_similar(db: &Db) -> Result<()> {
         Ok((prints, before))
     })?;
     let mut after: HashMap<i64, i64> = HashMap::new();
-    for group in crate::phash::groups(prints) {
+    for group in crate::phash::groups(prints, Settings::load(db)?.similar) {
         for id in &group {
             after.insert(*id, group[0]);
         }
@@ -598,7 +599,8 @@ pub fn mark_similar_others(db: &Db, key: &str) -> Result<i64> {
             .collect())
     })?;
     let Some(kept) = prints.get(&keep) else { return Ok(0) };
-    let ids: Vec<i64> = others.into_iter().filter(|id| prints.get(id).is_some_and(|p| p.alike(kept))).collect();
+    let how = Settings::load(db)?.similar;
+    let ids: Vec<i64> = others.into_iter().filter(|id| prints.get(id).is_some_and(|p| p.alike(kept, how))).collect();
     decide(db, &ids, Some("delete"), false)
 }
 
@@ -678,6 +680,8 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
         }
         Some("live") => where_.push("live=1".into()),
         Some("shot") => where_.push("shot=1".into()),
+        // Left out of the library, but not of a search.
+        None if f["hide_shots"] == true && f["q"].as_str().is_none_or(|q| q.trim().is_empty()) => where_.push("shot=0".into()),
         _ => {}
     }
     if let Some(city) = f.get("city").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {

@@ -17,6 +17,8 @@ export type Filter = {
   fav?: boolean;
   album?: number;
   event?: number;
+  /** Leave screenshots out, unless something is searched for. */
+  hide_shots?: boolean;
   day?: string;
   box?: [number, number, number, number];
 };
@@ -35,7 +37,7 @@ export type Grid = {
   bytes: number;
 };
 
-export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256;
+export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256, PHONE_ONLY = 512;
 
 export type Item = {
   id: number;
@@ -113,6 +115,7 @@ export type State = {
   drives: Drive[];
   piles: Record<Pile | "marked", Sum>;
   library: number;
+  hide_shots: boolean;
   trash: Sum;
   can_undo: boolean;
   albums: Album[];
@@ -122,8 +125,40 @@ export type State = {
   sample: boolean;
 };
 
+/** Kept with the library. What only matters to the window is a `Pref` instead. */
+export type Settings = { similar: "strict" | "normal" | "loose"; read_on_connect: boolean; library_shots: boolean; previews: number };
+export type Settled = { values: Settings; home: string; version: string; space: { small: number; large: number; index: number; model: number; free: number | null } };
+
 export type Job = { label: string; done: number; total: number; bytes: number; read: number };
+/** A phone on the cable. `left` is how many photos still have to be compared with the drives. */
+export type Phone = { name: string; locked: boolean; stage: "found" | "reading" | "ready" | "failed"; rev: number; count: number | null; left: number; why: string | null };
+export type PhonePlace = "only" | "alike" | "drive" | "checking";
+export type PhoneShow = "all" | PhonePlace;
+export type PhoneKind = "all" | "photo" | "video";
+/** KEPT here means that it is on a drive. */
+export type PhoneGrid = Grid & { sizes: number[]; sums: Record<PhonePlace, Sum>; can_delete: boolean; icloud: boolean };
+export type PhoneItem = {
+  id: number;
+  name: string;
+  folder: string;
+  taken: string | null;
+  width: number;
+  height: number;
+  duration: number;
+  size: number;
+  video: boolean;
+  live: boolean;
+  edited: boolean;
+  place: PhonePlace;
+  parts: { name: string; size: number }[];
+  copies: { drive: string; rel: string; connected: boolean }[];
+  /** Photos in the library with the same name and moment. */
+  alike: number[];
+};
+export type PhoneResult = { copied?: number; deleted?: number; bytes: number; held: Held[]; held_count: number; ended: string | null; stopped: boolean };
+
 export type Pulse = {
+  phone: Phone | null;
   rev: number;
   scan: { drive: number; stopping: boolean; status: { phase: string; done: number; total: number; errors: number } | null } | null;
   queue: number[];
@@ -190,12 +225,23 @@ export const api = {
   pause: (id: number) => call<void>("pause", { id }),
   pauseIndex: (on: boolean) => call<void>("index_pause", { on }),
   useMeaning: (on: boolean) => call<void>("use_meaning", { on }),
+  settings: () => call<Settled>("settings"),
+  changeSettings: (change: Partial<Settings>) => call<void>("change_settings", { change }),
+  clearPreviews: () => call<void>("clear_previews"),
+  revealHome: () => call<void>("reveal_home"),
   fav: (ids: number[], on: boolean) => call<void>("fav", { ids, on }),
   createAlbum: (name: string, ids: number[]) => call<{ id: number; name: string }>("albums_create", { name, ids }),
   renameAlbum: (id: number, name: string) => call<void>("albums_rename", { id, name }),
   deleteAlbum: (id: number) => call<void>("albums_delete", { id }),
   addToAlbum: (id: number, ids: number[]) => call<void>("albums_add", { id, ids }),
   removeFromAlbum: (id: number, ids: number[]) => call<void>("albums_remove", { id, ids }),
+  phoneOpen: () => call<void>("phone_open"),
+  phoneGrid: (show: PhoneShow, kind: PhoneKind, sort: Sort) => call<PhoneGrid>("phone_grid", { show, kind, sort }),
+  phoneItem: (id: number) => call<PhoneItem>("phone_item", { id }),
+  phoneClip: (id: number) => call<string>("phone_clip", { id }),
+  /** To a drive, or without one to a folder the person picks. */
+  phoneCopy: (ids: number[], source: number | null) => call<PhoneResult | null>("phone_copy", { ids, source }),
+  phoneDelete: (ids: number[]) => call<PhoneResult>("phone_delete", { ids, expected: ids.length }),
 };
 
 /** A picture of a photo or video: 480 for grids, 2048 to look at, 4096 when zoomed in. */

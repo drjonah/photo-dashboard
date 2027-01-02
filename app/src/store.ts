@@ -97,6 +97,31 @@ export async function act<T>(f: () => Promise<T>, done?: (r: T) => string | null
 
 export const undo = () => act(api.undo, (n) => (n ? "Undone" : "Nothing to undo"));
 
+// ---- remembered choices ----
+
+type Pref<T> = { key: string; first: T };
+/** The page to begin on. */
+export const START: Pref<"library" | "last"> = { key: "start", first: "library" };
+/** When the viewer moves on after a decision. */
+export const ADVANCE: Pref<"never" | "piles" | "always"> = { key: "advance", first: "piles" };
+export const AUTOPLAY: Pref<boolean> = { key: "autoplay", first: false };
+export const STREETS: Pref<boolean> = { key: "streets", first: false };
+
+function remembered<T>(key: string, first: T): T {
+  try {
+    const s = localStorage.getItem(key);
+    return s === null ? first : JSON.parse(s);
+  } catch {
+    return first;
+  }
+}
+const remember = (key: string, v: unknown) => localStorage.setItem(key, JSON.stringify(v));
+
+export function usePref<T>(key: string, first: T): [T, (v: T) => void] {
+  const [v, set] = useState<T>(() => remembered(key, first));
+  return [v, (next) => (set(next), remember(key, next))];
+}
+
 // ---- pages ----
 
 export type Route = { page: string; id?: number; key: string };
@@ -105,8 +130,12 @@ function parse(): Route {
   const [page = "library", id] = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   return { page, id: id ? Number(id) : undefined, key: id ? `${page}/${id}` : page };
 }
+if (!location.hash && remembered(START.key, START.first) === "last") location.hash = `#/${remembered("last", "library")}`;
 export const route = store<Route>(parse());
-window.addEventListener("hashchange", () => route.set(parse()));
+window.addEventListener("hashchange", () => {
+  route.set(parse());
+  remember("last", route.get().key);
+});
 export const go = (path: string) => {
   location.hash = `#/${path}`;
 };
@@ -122,26 +151,6 @@ export function useView(page: string): [View, (v: Partial<View>) => void] {
 export function setView(page: string, v: Partial<View>) {
   const now = views.get()[page] ?? { filter: {}, sort: defaultSort(page) };
   views.set({ ...views.get(), [page]: { ...now, ...v } });
-}
-
-// ---- remembered choices ----
-
-export function usePref<T>(key: string, first: T): [T, (v: T) => void] {
-  const [v, set] = useState<T>(() => {
-    try {
-      const s = localStorage.getItem(key);
-      return s === null ? first : JSON.parse(s);
-    } catch {
-      return first;
-    }
-  });
-  return [
-    v,
-    (next) => {
-      set(next);
-      localStorage.setItem(key, JSON.stringify(next));
-    },
-  ];
 }
 
 // ---- reading ----

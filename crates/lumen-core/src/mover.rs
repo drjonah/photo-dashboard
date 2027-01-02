@@ -44,15 +44,15 @@ pub struct Work {
 }
 
 impl Work {
-    fn start(&self, label: &str, total: usize) {
+    pub(crate) fn start(&self, label: &str, total: usize) {
         *self.progress.lock() = Progress { label: label.into(), total: total as i64, ..Default::default() };
     }
 
-    fn stopped(&self) -> bool {
+    pub(crate) fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
 
-    fn step(&self, bytes: i64) {
+    pub(crate) fn step(&self, bytes: i64) {
         let mut p = self.progress.lock();
         p.done += 1;
         p.bytes += bytes;
@@ -279,7 +279,7 @@ pub fn recover(db: &Db) -> Result<()> {
     Ok(())
 }
 
-fn log(c: &rusqlite::Connection, action: &str, drive: &str, path: &str, size: i64, detail: &str) -> rusqlite::Result<usize> {
+pub(crate) fn log(c: &rusqlite::Connection, action: &str, drive: &str, path: &str, size: i64, detail: &str) -> rusqlite::Result<usize> {
     c.execute(
         "INSERT INTO log(at,action,drive,path,size,detail) VALUES(?1,?2,?3,?4,?5,?6)",
         params![now(), action, drive, path, size, detail],

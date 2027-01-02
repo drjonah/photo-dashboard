@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, fileUrl, pic, type Item } from "./api";
 import { bytes, clock, count, date, num, place, seconds, short } from "./format";
-import { act, decide, favorite, go, lastSeen, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
+import { act, ADVANCE, AUTOPLAY, decide, favorite, go, lastSeen, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
 import { Icon, IconButton, Menu, MenuItem, useKeys } from "./ui";
+import { PhoneViewer } from "./PhoneViewer";
 import { FIT, ZoomPhoto, type View } from "./Zoom";
 
 export function close() {
@@ -47,6 +48,8 @@ export const copyOut = (ids: number[]) =>
 
 export function Viewer() {
   const v = useStore(viewing);
+  // Photos on a phone have numbers below zero.
+  if (v && v.ids[0] < 0) return <PhoneViewer {...v} />;
   return v ? <Open key={v.ids.length + ":" + v.ids[0]} {...v} /> : null;
 }
 
@@ -55,6 +58,8 @@ function Open({ ids, at, next, same }: Viewing) {
   const fresh = useAsk(() => api.item(id), [id]);
   const item = fresh?.id === id ? fresh : undefined;
   const [info, setInfo] = usePref("info", true);
+  const [advance] = usePref(ADVANCE.key, ADVANCE.first);
+  const [autoplay] = usePref(AUTOPLAY.key, AUTOPLAY.first);
   const [view, setZoom] = useState<View>(FIT);
   const [playing, setPlaying] = useState(false);
   const albums = useStore(state)?.albums;
@@ -63,6 +68,11 @@ function Open({ ids, at, next, same }: Viewing) {
     setPlaying(false);
     for (const k of [at + 1, at - 1, at + 2]) if (ids[k]) new Image().src = pic(ids[k], 2048);
   }, [id, at, ids, same]);
+
+  const film = item?.kind === "video" && item.original;
+  useEffect(() => {
+    if (autoplay && film) setPlaying(true);
+  }, [id, autoplay, film]);
 
   const move = (i: number) => {
     if (i < 0 || i >= ids.length) return;
@@ -74,7 +84,8 @@ function Open({ ids, at, next, same }: Viewing) {
     const off = item.decision === to;
     await decide([id], off ? null : to);
     const now = viewing.get(); // closed or moved on meanwhile: stay there
-    if (next && !off && now?.ids === ids && now.at === at) at + 1 < ids.length ? move(at + 1) : close();
+    const on = advance === "always" || (advance === "piles" && next);
+    if (on && !off && now?.ids === ids && now.at === at) at + 1 < ids.length ? move(at + 1) : close();
   };
   useKeys((e) => {
     if (e.metaKey && e.key === "z") return undo(), true;
@@ -154,7 +165,7 @@ function Clip({ id, onEnd, loop }: { id: number; onEnd: () => void; loop: boolea
   return src ? <video className="clip" src={src} controls autoPlay loop={loop} onEnded={onEnd} onError={() => setBad(true)} /> : null;
 }
 
-function Film({ ids, at, onPick }: { ids: number[]; at: number; onPick: (i: number) => void }) {
+export function Film({ ids, at, onPick }: { ids: number[]; at: number; onPick: (i: number) => void }) {
   const W = 50;
   const from = Math.max(0, at - 24);
   const cells = ids.slice(from, at + 25);
