@@ -1,7 +1,7 @@
 // Everything the window can ask the engine.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-export type Decision = "keep" | "delete" | null;
+export type Decision = "keep" | "delete" | "later" | null;
 
 export type Filter = {
   q?: string;
@@ -12,6 +12,8 @@ export type Filter = {
   to?: string;
   sources?: number[];
   place?: "yes" | "no";
+  /** Like 2024-07, 2024 when only the year is known, or empty for photos without a date. */
+  month?: string;
   min_size?: number;
   safe?: boolean;
   fav?: boolean;
@@ -121,7 +123,7 @@ export type Person = { id: number; name: string | null; count: number; face: num
 export type State = {
   rev: number;
   drives: Drive[];
-  piles: Record<Pile | "marked", Sum>;
+  piles: Record<Pile | "marked" | "later", Sum>;
   library: number;
   hide_shots: boolean;
   trash: Sum;
@@ -181,6 +183,8 @@ export type Pulse = {
   people: Model;
 };
 
+/** A month of "Everything else". `total` counts what was decided too, `left` and `bytes` only what wasn't. */
+export type Month = { month: string; total: number; left: number; bytes: number; later: number; cover: number };
 export type Trip = { id: number; kind: "trip" | "event"; name: string; start: string; end: string; place: string | null; country: string | null; cover: number; count: number };
 export type FolderMatch = { source: number; dir: string; total: number; clear: number; bytes: number; keeper_source: number; keeper_dir: string; keeper_folders: number };
 export type FolderPair = { item: Member; keeper: Member | null; why: "copy" | "only" | "protected" | "kept" };
@@ -202,6 +206,7 @@ export const api = {
   grid: (pile: string, filter: Filter, sort: Sort) => call<Grid>("grid", { pile, filter, sort }),
   looksLike: (pile: string, filter: Filter) => call<Grid>("looks_like", { pile, filter }),
   facets: (pile: string, filter: Filter) => call<Facets>("facets", { pile, filter }),
+  months: (filter: Filter) => call<Month[]>("months", { filter }),
   item: (id: number) => call<Item>("item", { id }),
   groups: (similar: boolean, filter: Filter, sort: Sort, offset: number, limit: number) =>
     call<{ total: number; groups: Group[] }>("groups", { similar, filter, sort, offset, limit }),

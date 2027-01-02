@@ -15,6 +15,7 @@ const KEYS: [string[], string][] = [
   [["Esc"], "Back"],
   [["D"], "Stage for deletion"],
   [["K"], "Keep"],
+  [["L"], "Decide later"],
   [["S"], "Skip, one at a time"],
   [["Z"], "Undo the last choice"],
   [["F"], "Favorite"],

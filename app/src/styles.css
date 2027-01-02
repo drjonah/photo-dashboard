@@ -95,11 +95,12 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; heigh
 .btn.primary:hover:not(:disabled) { background: #ffb53d; }
 .btn.danger { background: #c9402f; border-color: #c9402f; color: #fff; font-weight: 600; }
 .btn.danger:hover:not(:disabled) { background: #dc4b39; }
+.btn.on { background: var(--accent-soft); color: var(--accent); }
 .btn.del svg { color: var(--bad); }
-.btn.del.on { background: #5a2019; border-color: #7a2c22; }
+.btn.del.on { color: var(--ink); background: #5a2019; border-color: #7a2c22; }
 .btn.del.on svg { color: #fff; }
 .btn.keep svg { color: var(--good); }
-.btn.keep.on { background: #21402a; border-color: #2f5b3b; }
+.btn.keep.on { color: var(--ink); background: #21402a; border-color: #2f5b3b; }
 .icon-btn { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; color: #d4d2ce; flex: none; }
 .icon-btn:hover:not(:disabled), .icon-btn.open { background: var(--up2); }
 .icon-btn.on { color: var(--accent); }
@@ -414,6 +415,15 @@ section:first-child > .log-day { margin-top: 4px; }
 .cover > span { position: absolute; inset: auto 0 0; padding: 40px 14px 11px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.78)); }
 .cover b { display: block; font-size: 17px; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cover small { color: #d9d6d1; }
+.year + .year { margin-top: 26px; }
+.year h2 { display: flex; align-items: baseline; gap: 9px; margin-bottom: 10px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.year h2 small { font-weight: 400; }
+.months { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.months .cover { border-radius: 10px; }
+.months .cover b { font-size: 15px; }
+.months .cover small { display: flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.months .done > img { opacity: 0.35; filter: saturate(0.4); }
+.months .done svg { color: var(--good); }
 .mosaic { display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 2px; width: 100%; height: 100%; }
 .mosaic img { width: 100%; height: 100%; object-fit: cover; min-height: 0; }
 .mosaic.none { display: flex; align-items: center; justify-content: center; color: var(--faint); }

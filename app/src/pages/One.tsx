@@ -1,26 +1,34 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, pic, type Decision } from "../api";
 import { bytes, clock, num, place, short } from "../format";
 import { decide, favorite, look, undo, useAsk, viewing, go } from "../store";
 import { Empty, Icon, IconButton, useKeys } from "../ui";
 import { FIT, ZoomPhoto } from "../Zoom";
 
-/** One photo at a time: keep, delete or skip. The list is taken once, so deciding doesn't shift it. */
-export function One({ ids }: { ids: number[] }) {
+const NONE = { keep: 0, delete: 0, later: 0 };
+
+/** One photo at a time: keep, delete or decide later. The list is taken once, so deciding doesn't shift it. */
+export function One({ ids, later, after }: {
+  ids: number[];
+  /** These were put aside before, so there is no putting them aside again. */
+  later?: boolean;
+  /** Where to go on once all are done. */
+  after?: ReactNode;
+}) {
   const [list, setList] = useState(ids);
   const [at, setAt] = useState(0);
   const [view, setView] = useState(FIT);
   const done = useRef<{ at: number; decided: boolean }[]>([]);
-  const [tally, setTally] = useState({ keep: 0, delete: 0 });
+  const [tally, setTally] = useState(NONE);
 
   // Another filter is another list. A decision only takes photos away from it.
   useEffect(() => {
     const had = new Set(list);
-    if (ids.some((id) => !had.has(id)) || ids.length < list.length - tally.keep - tally.delete - 1) {
+    if (ids.some((id) => !had.has(id)) || ids.length < list.length - tally.keep - tally.delete - tally.later - 1) {
       setList(ids);
       setAt(0);
       done.current = [];
-      setTally({ keep: 0, delete: 0 });
+      setTally(NONE);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids]);
@@ -55,6 +63,7 @@ export function One({ ids }: { ids: number[] }) {
     switch (e.key) {
       case "k": on("keep"); return true;
       case "d": case "Backspace": case "Delete": on("delete"); return true;
+      case "l": on(later ? null : "later"); return true;
       case "s": case "ArrowRight": on(null); return true;
       case "ArrowLeft": back(); return true;
       case "f": if (item) favorite([id], !item.fav); return true;
@@ -65,7 +74,8 @@ export function One({ ids }: { ids: number[] }) {
   if (id === undefined) {
     return (
       <Empty icon="check" title="That's all of them">
-        <p>{num(tally.delete)} staged, {num(tally.keep)} kept.</p>
+        <p>{num(tally.delete)} staged, {num(tally.keep)} kept{tally.later > 0 && `, ${num(tally.later)} for later`}.</p>
+        {after}
         {tally.delete > 0 && <button className="btn primary" onClick={() => go("staging")}>Go to Staging</button>}
         <button className="btn" onClick={back}>Go back one</button>
       </Empty>
@@ -84,7 +94,11 @@ export function One({ ids }: { ids: number[] }) {
       <div className="one-keys">
         <IconButton icon="undo" label="Back (Z)" onClick={back} disabled={!done.current.length} />
         <button className="big del" onClick={() => on("delete")}><Icon name="trash" />Stage<kbd>D</kbd></button>
-        <button className="big" onClick={() => on(null)}>Skip<kbd>S</kbd></button>
+        {later ? (
+          <button className="big" onClick={() => on(null)}>Skip<kbd>S</kbd></button>
+        ) : (
+          <button className="big" onClick={() => on("later")} title="Put aside. The right arrow skips without choosing."><Icon name="later" />Later<kbd>L</kbd></button>
+        )}
         <button className="big keep" onClick={() => on("keep")}><Icon name="check" />Keep<kbd>K</kbd></button>
         <span className="one-at">{num(at + 1)} of {num(list.length)}</span>
       </div>

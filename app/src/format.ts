@@ -36,6 +36,8 @@ export const day = (s: string | null) => {
 };
 const monthFmt = fmt({ month: "long", year: "numeric" });
 export const month = (s: string | null) => monthFmt(date(s));
+const monthNameFmt = fmt({ month: "long" });
+export const monthName = (s: string | null) => monthNameFmt(date(s));
 const time = fmt({ hour: "numeric", minute: "2-digit" });
 export const clock = (s: string | null) => time(date(s));
 const shortFmt = fmt({ month: "short", day: "numeric", year: "numeric" });

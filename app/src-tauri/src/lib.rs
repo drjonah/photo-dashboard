@@ -70,6 +70,11 @@ async fn facets(app: State<'_, Opened>, pile: String, filter: Option<Value>) -> 
 }
 
 #[tauri::command]
+async fn months(app: State<'_, Opened>, filter: Option<Value>) -> Answer {
+    go(app, move |e| library::months(&e.db, &or_empty(filter))).await
+}
+
+#[tauri::command]
 async fn item(app: State<'_, Opened>, id: i64) -> Answer {
     go(app, move |e| browse::item(&e.db, id)).await
 }
@@ -437,7 +442,7 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, staging, log, trips, original,
+            pulse, state, grid, looks_like, facets, months, item, groups, folders, folder_detail, points, extent, staging, log, trips, original,
             decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, restore, delete_staged, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
             index_pause, use_meaning, settings, change_settings, clear_previews, reveal_home, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,
