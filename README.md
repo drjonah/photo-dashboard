@@ -49,3 +49,5 @@ On first launch, Lumen imports an existing Photo Cleanup index from `~/Library/A
 cargo test -p lumen-core
 python3 -m unittest discover -s tests
 ```
+
+- [Roadmap: iPhone import and local AI](docs/ROADMAP-iphone-and-local-ai.md)
