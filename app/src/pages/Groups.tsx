@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, pic, type Filter, type FolderMatch, type Group, type Member } from "../api";
 import { FilterBar, SearchBox } from "../Filters";
-import { bytes, clock, count, folderName, num, when } from "../format";
+import { bytes, clock, count, folderName, num, seconds, when } from "../format";
 import { Page } from "../Page";
 import { act, decide, look, say, state, undo, useAsk, usePref, useStore, useView, viewing } from "../store";
 import { Empty, Icon, IconButton, Segments, useKeys } from "../ui";
@@ -131,6 +131,7 @@ function Copies({ group, big }: { group: Group; big?: boolean }) {
   );
 }
 
+const what = (g: Group) => (g.items[0]?.kind === "video" ? "video" : "photo");
 const mp = (i: Member) => (i.width && i.height ? (i.width * i.height) / 1e6 : 0);
 
 /** Lookalikes side by side, with what is better about each one. */
@@ -153,7 +154,7 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
           <span>
             <b>{kept ? "Keep" : i.decision === "delete" ? "Staged" : i.decision === "keep" ? "Kept too" : i.dated ? when(i) : clock(i.taken)}</b>
             <small>
-              <em className={mp(i) === most && items.some((o) => mp(o) < most) ? "best" : ""}>{i.width ? `${i.width} × ${i.height}` : ""}</em> {bytes(i.size)}{i.edited ? " · Edited" : ""}{i.fav ? " · Favorite" : ""}
+              <em className={mp(i) === most && items.some((o) => mp(o) < most) ? "best" : ""}>{i.width ? `${i.width} × ${i.height}` : ""}</em> {bytes(i.size)}{i.kind === "video" && i.duration ? ` · ${seconds(i.duration)}` : ""}{i.edited ? " · Edited" : ""}{i.fav ? " · Favorite" : ""}
             </small>
             {i.reason && <small>{i.reason}</small>}
           </span>
@@ -166,7 +167,7 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
     <section className={`alike-group${big ? " big-group" : ""}`}>
       <header>
         <b>{[keep.taken && when(keep), keep.city].filter(Boolean).join(", ") || "No date"}</b>
-        <small>{count(items.length, "photo")}</small>
+        <small>{count(items.length, what(group))}</small>
         <span className="grow" />
         <button className="btn" onClick={() => keepAll(group)}>Keep all<kbd hidden={!big}>K</kbd></button>
         <button className="btn del" disabled={!others} onClick={() => markOthers(group)}><Icon name="trash" size={15} />Keep one, stage {others}<kbd hidden={!big}>D</kbd></button>
@@ -176,7 +177,7 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
   );
 }
 
-const markOthers = (g: Group) => act(() => api.markSimilar(g.key), (n) => (n ? `${count(n, "photo")} staged` : "The others don't look enough like the kept one. Choose them yourself."), true);
+const markOthers = (g: Group) => act(() => api.markSimilar(g.key), (n) => (n ? `${count(n, what(g))} staged` : "The others don't look enough like the kept one. Choose them yourself."), true);
 
 function OneGroup({ group, at, total, onAt }: { group?: Group; at: number; total: number; onAt: (n: number) => void }) {
   const go = (n: number) => onAt(Math.max(0, Math.min(total - 1, n)));

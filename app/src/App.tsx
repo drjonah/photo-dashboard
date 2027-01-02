@@ -64,6 +64,7 @@ function Current({ r }: { r: Route }) {
     case "dup": return <Groups key="dup" similar={false} />;
     case "sim": return <Groups key="sim" similar />;
     case "shot": return <Photos key="shot" page="shot" pile="shot" one title="Screenshots" empty={<Empty icon="screen" title="No screenshots left" />} />;
+    case "live": return <Photos key="live" page="live" pile="live" title="Live photos" lead={<span className="muted">Staging removes the clip. The photo stays.</span>} empty={<Empty icon="live" title="No clips left">A live photo is a photo with a clip of a few seconds.</Empty>} />;
     case "ideas": return <Photos key="ideas" page="ideas" pile="ideas" one title="Suggested" empty={<Empty icon="idea" title="Nothing to suggest">Lumen suggests photos that look weak or only practical, and learns from what you delete.</Empty>} />;
     case "rest": return r.id === undefined ? <Rest key="rest" /> : <MonthPage key={r.id} id={r.id} />;
     case "later": return <Later key="later" />;
@@ -108,6 +109,7 @@ function Sidebar({ at }: { at: Route }) {
         {link("dup", "copies", "Duplicates", s.piles.dup.count)}
         {link("sim", "similar", "Similar", s.piles.sim.count)}
         {link("shot", "screen", "Screenshots", s.piles.shot.count)}
+        {link("live", "live", "Live photos", s.piles.live.count)}
         {link("ideas", "idea", "Suggested", s.piles.ideas.count)}
         {link("rest", "rest", "Everything else", s.piles.rest.count)}
         {link("staging", "trash", "Staging", s.piles.marked.count + s.trash.count, true)}

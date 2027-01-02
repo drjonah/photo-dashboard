@@ -63,7 +63,7 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
     }
     if (overview && mode === "over") return overview.show(filter);
     if (one && mode === "one") return <One ids={grid.ids} later={pile === "later"} after={after} />;
-    return <PhotoGrid key={page} grid={grid} page={`${page}?${JSON.stringify(view)}`} size={size} byDay={view.sort !== "big" || !!more} selected={selected} onSelect={setSelected} next={one} />;
+    return <PhotoGrid key={page} grid={grid} page={`${page}?${JSON.stringify(view)}`} size={size} byDay={view.sort !== "big" || !!more} selected={selected} onSelect={setSelected} next={one || pile === "live"} />;
   };
   if (drives && !drives.length) {
     return (
@@ -73,11 +73,13 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
     );
   }
   const ids = [...selected];
+  // Here it is about the clips of the photos shown, and not about the photos.
+  const clips = pile === "live";
   return (
     <Page
       title={title}
-      sub={sub ?? (grid && sum(grid.ids.length, pile === "library" ? 0 : grid.bytes))}
-      actions={actions}
+      sub={sub ?? (grid && sum(grid.ids.length, pile === "library" ? 0 : grid.bytes, clips ? "clip" : "photo"))}
+      actions={actions ?? (clips && grid && grid.ids.length > 0 && <button className="btn primary" title="The photos stay" onClick={() => decide(grid.ids, "delete")}>Stage {grid.ids.length === 1 ? "the clip" : `all ${num(grid.ids.length)} clips`}</button>)}
       search={<SearchBox value={view.filter.q ?? ""} onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} placeholder={pile === "library" ? "Beach, Tokyo, July 2023, receipt" : "Search here"} />}
       tools={
         selected.size ? (
@@ -85,12 +87,16 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
             <IconButton icon="close" label="Clear selection (Esc)" onClick={clear} />
             <b>{num(ids.length)} selected</b>
             <span className="grow" />
-            <button className="btn keep" onClick={() => decide(ids, "keep").then(clear)} title="Keep (K)"><Icon name="check" size={15} />Keep</button>
-            <button className="btn del" onClick={() => decide(ids, "delete").then(clear)} title="Stage for deletion (D)"><Icon name="trash" size={15} />Stage</button>
-            {pile !== "library" && pile !== "later" && <button className="btn" onClick={() => decide(ids, "later").then(clear)} title="Decide later (L)"><Icon name="later" size={15} />Later</button>}
+            <button className="btn keep" onClick={() => decide(ids, "keep").then(clear)} title="Keep (K)"><Icon name="check" size={15} />{clips ? "Keep clips" : "Keep"}</button>
+            <button className="btn del" onClick={() => decide(ids, "delete").then(clear)} title="Stage for deletion (D)"><Icon name="trash" size={15} />{clips ? "Stage clips" : "Stage"}</button>
+            {pile !== "library" && pile !== "later" && !clips && <button className="btn" onClick={() => decide(ids, "later").then(clear)} title="Decide later (L)"><Icon name="later" size={15} />Later</button>}
             {pile !== "library" && pile !== "later" ? null : <button className="btn" onClick={() => decide(ids, null).then(clear)}>{pile === "later" ? "Put back" : "Clear choice"}</button>}
-            <button className="btn" onClick={() => favorite(ids, true).then(clear)} title="F"><Icon name="heart" size={15} />Favorite</button>
-            <AlbumMenu ids={ids} className="btn" align="right" label={<><Icon name="album" size={15} />Album</>} />
+            {!clips && (
+              <>
+                <button className="btn" onClick={() => favorite(ids, true).then(clear)} title="F"><Icon name="heart" size={15} />Favorite</button>
+                <AlbumMenu ids={ids} className="btn" align="right" label={<><Icon name="album" size={15} />Album</>} />
+              </>
+            )}
             {album !== undefined && <button className="btn" onClick={() => act(() => api.removeFromAlbum(album, ids), () => "Removed from this album").then(clear)}>Remove from album</button>}
             {person && <button className="btn" onClick={() => act(() => api.notPerson(person.id, ids), () => (person.name ? `Not ${person.name}` : "Taken out")).then(clear)}>Not {person.name ?? "this person"}</button>}
             <button className="btn" onClick={() => copyOut(ids)}><Icon name="copyout" size={15} />Copy to</button>

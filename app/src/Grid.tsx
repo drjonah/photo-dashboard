@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ALIKE, COPIES, FAV, KEPT, LIVE, MARKED, PROTECTED, VIDEO, pic, type Grid } from "./api";
+import { ALIKE, CLIP, COPIES, FAV, KEPT, LIVE, MARKED, PROTECTED, VIDEO, pic, type Grid } from "./api";
 import { day, month, num, seconds } from "./format";
 import { ALSO, layOut, lower, type Head } from "./layout";
-import { decide, favorite, lastSeen, look, viewing } from "./store";
+import { decide, favorite, lastSeen, look, noun, viewing } from "./store";
 import { Icon, useKeys, useSize } from "./ui";
 
 /** Where each page was scrolled to, so that coming back lands in the same spot. */
@@ -37,7 +37,7 @@ const Tile = memo(function Tile({ id, i, x, y, w, h, flags, color, secs, selecte
         {flags & ALIKE && w > 120 ? <i><Icon name="similar" size={13} /></i> : null}
         {flags & FAV ? <i><Icon name="heart" size={13} fill /></i> : null}
       </span>
-      {flags & VIDEO ? <span className="tile-time">{secs === undefined ? <Icon name="play" size={12} fill /> : seconds(secs)}</span> : null}
+      {flags & CLIP ? <span className="tile-time"><Icon name="live" size={13} />{secs === undefined ? "" : seconds(secs)}</span> : flags & VIDEO ? <span className="tile-time">{secs === undefined ? <Icon name="play" size={12} fill /> : seconds(secs)}</span> : null}
       {flags & LIVE ? <span className="tile-time"><Icon name="live" size={13} /></span> : null}
     </div>
   );
@@ -199,7 +199,7 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
         if (ids.length) decide(ids, "keep").then(() => onSelect(new Set()));
         return true;
       case "l":
-        if (ids.length) decide(ids, "later").then(() => onSelect(new Set()));
+        if (ids.length && noun() !== "clip") decide(ids, "later").then(() => onSelect(new Set()));
         return true;
       case "f":
         if (ids.length) favorite(ids, !ids.every((id) => grid.flags[grid.ids.indexOf(id)] & FAV));

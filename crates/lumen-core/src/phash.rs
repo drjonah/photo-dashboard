@@ -159,6 +159,11 @@ impl Print {
         Some(Print { id, bits, rgb, at })
     }
 
+    /// A plain picture, such as a black frame, looks like every other one.
+    pub(crate) fn blank(&self) -> bool {
+        self.bits.count_ones() < 4
+    }
+
     fn light(&self) -> i32 {
         self.rgb.map_or(0, |c| c.iter().sum())
     }
@@ -196,6 +201,11 @@ pub fn groups(mut prints: Vec<Print>, how: Alike) -> Vec<Vec<i64>> {
                 .map(move |j| (i as u32, j as u32))
         })
         .collect();
+    gather(&prints.iter().map(|p| p.id).collect::<Vec<_>>(), pairs)
+}
+
+/// Groups around the members with the most lookalikes. `pairs` are places in `ids`.
+pub(crate) fn gather(ids: &[i64], pairs: Vec<(u32, u32)>) -> Vec<Vec<i64>> {
     let mut near: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
     for (a, b) in pairs {
         near.entry(a).or_default().push(b);
@@ -203,8 +213,8 @@ pub fn groups(mut prints: Vec<Print>, how: Alike) -> Vec<Vec<i64>> {
     }
     // Start from the picture with the most lookalikes, so groups form around their centre.
     let mut order: Vec<u32> = near.keys().copied().collect();
-    order.sort_by_key(|i| (std::cmp::Reverse(near[i].len()), prints[*i as usize].id));
-    let mut taken = vec![false; prints.len()];
+    order.sort_by_key(|i| (std::cmp::Reverse(near[i].len()), ids[*i as usize]));
+    let mut taken = vec![false; ids.len()];
     let mut out = Vec::new();
     for i in order {
         if taken[i as usize] {
@@ -218,7 +228,7 @@ pub fn groups(mut prints: Vec<Print>, how: Alike) -> Vec<Vec<i64>> {
         for j in &group {
             taken[*j as usize] = true;
         }
-        let mut ids: Vec<i64> = group.iter().map(|j| prints[*j as usize].id).collect();
+        let mut ids: Vec<i64> = group.iter().map(|j| ids[*j as usize]).collect();
         ids.sort_unstable();
         out.push(ids);
     }

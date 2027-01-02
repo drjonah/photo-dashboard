@@ -99,8 +99,8 @@ function Open({ ids, at, next, same }: Viewing) {
       case " ": item?.kind === "video" || item?.live ? setPlaying(!playing) : close(); return true;
       case "d": case "Backspace": case "Delete": choose("delete"); return true;
       case "k": choose("keep"); return true;
-      case "l": choose("later"); return true;
-      case "f": if (item) favorite([id], !item.fav); return true;
+      case "l": if (!item?.clip) choose("later"); return true;
+      case "f": if (item && !item.clip) favorite([id], !item.fav); return true;
       case "i": setInfo(!info); return true;
       case "z": undo(); return true;
     }
@@ -123,13 +123,17 @@ function Open({ ids, at, next, same }: Viewing) {
               <button className="btn" onClick={() => act(() => api.restore([id]), (r) => (r.restored ? "Put back" : (r.held[0]?.why ?? null))).then(close)}>Put back</button>
             ) : (
               <>
-                <button className={`btn keep${item.decision === "keep" ? " on" : ""}`} onClick={() => choose("keep")} title="Keep (K)"><Icon name="check" size={15} />{item.decision === "keep" ? "Kept" : "Keep"}</button>
-                {(next || item.decision === "later") && <button className={`btn${item.decision === "later" ? " on" : ""}`} onClick={() => choose("later")} title={item.decision === "later" ? "Put back (L)" : "Decide later (L)"}><Icon name="later" size={15} />Later</button>}
-                <button className={`btn del${item.decision === "delete" ? " on" : ""}`} disabled={!!item.protected} onClick={() => choose("delete")} title={item.protected ? "In a protected folder" : "Stage for deletion (D)"}><Icon name="trash" size={15} />{item.decision === "delete" ? "Staged" : "Stage"}</button>
+                <button className={`btn keep${item.decision === "keep" ? " on" : ""}`} onClick={() => choose("keep")} title="Keep (K)"><Icon name="check" size={15} />{item.decision === "keep" ? "Kept" : item.clip ? "Keep clip" : "Keep"}</button>
+                {!item.clip && (next || item.decision === "later") && <button className={`btn${item.decision === "later" ? " on" : ""}`} onClick={() => choose("later")} title={item.decision === "later" ? "Put back (L)" : "Decide later (L)"}><Icon name="later" size={15} />Later</button>}
+                <button className={`btn del${item.decision === "delete" ? " on" : ""}`} disabled={!!item.protected} onClick={() => choose("delete")} title={item.protected ? "In a protected folder" : "Stage for deletion (D)"}><Icon name="trash" size={15} />{item.decision === "delete" ? "Staged" : item.clip ? "Stage clip" : "Stage"}</button>
               </>
             )}
-            <IconButton icon="heart" label={item.fav ? "Remove from favorites (F)" : "Favorite (F)"} on={item.fav} fill={item.fav} onClick={() => favorite([id], !item.fav)} />
-            <AlbumMenu ids={[id]} label={<Icon name="album" />} className="icon-btn" align="right" />
+            {!item.clip && (
+              <>
+                <IconButton icon="heart" label={item.fav ? "Remove from favorites (F)" : "Favorite (F)"} on={item.fav} fill={item.fav} onClick={() => favorite([id], !item.fav)} />
+                <AlbumMenu ids={[id]} label={<Icon name="album" />} className="icon-btn" align="right" />
+              </>
+            )}
             <IconButton icon="copyout" label="Copy to a folder" disabled={!item.original} onClick={() => copyOut([id])} />
             <IconButton icon="reveal" label="Show in Finder" disabled={!item.original} onClick={() => act(() => api.reveal(id))} />
           </>
@@ -184,7 +188,7 @@ export function Film({ ids, at, onPick }: { ids: number[]; at: number; onPick: (
   );
 }
 
-const kind = (i: Item) => (i.live ? "Live photo" : i.kind === "video" ? "Video" : i.shot ? "Screenshot" : i.name.split(".").pop()!.toUpperCase());
+const kind = (i: Item) => (i.clip ? "Clip of a live photo" : i.live ? "Live photo" : i.kind === "video" ? "Video" : i.shot ? "Screenshot" : i.name.split(".").pop()!.toUpperCase());
 
 function Details({ item, names }: { item: Item; names?: { id: number }[] }) {
   const jump = (page: string, filter: object) => {

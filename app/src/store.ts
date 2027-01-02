@@ -143,7 +143,7 @@ export const go = (path: string) => {
 /** Filters stay as they were when coming back to a page. */
 export type View = { filter: Filter; sort: Sort };
 const views = store<Record<string, View>>({});
-export const defaultSort = (page: string): Sort => (["dup", "sim", "shot", "ideas", "rest"].includes(page) ? "big" : "new");
+export const defaultSort = (page: string): Sort => (["dup", "sim", "shot", "live", "ideas", "rest"].includes(page) ? "big" : "new");
 export function useView(page: string): [View, (v: Partial<View>) => void] {
   const view = useStore(views)[page] ?? { filter: {}, sort: defaultSort(page) };
   return [view, (v) => setView(page, v)];
@@ -185,11 +185,13 @@ export const lastSeen = store<number | null>(null);
 
 // ---- deciding ----
 
+/** On the page for live photos, only their clips are decided on. */
+export const noun = () => (route.get().page === "live" ? "clip" : "photo");
 const words = { delete: "staged", keep: "kept", later: "put aside for later" };
 export const decide = (ids: number[], to: Decision) =>
   act(
     () => api.decide(ids, to),
-    (n) => (to ? `${count(n, "photo")} ${words[to]}` : `${count(n, "photo")} taken back`) + (n < ids.length && to === "delete" ? `, ${num(ids.length - n)} protected` : ""),
+    (n) => (to ? `${count(n, noun())} ${words[to]}` : `${count(n, noun())} taken back`) + (n < ids.length && to === "delete" ? `, ${num(ids.length - n)} protected` : ""),
     true,
   );
-export const favorite = (ids: number[], on: boolean) => act(() => api.fav(ids, on));
+export const favorite = async (ids: number[], on: boolean) => (noun() === "clip" ? undefined : act(() => api.fav(ids, on)));

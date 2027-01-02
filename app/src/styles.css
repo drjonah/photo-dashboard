@@ -190,7 +190,7 @@ input.editable { background: #181818; border: 0; outline: 2px solid var(--accent
 .tile-marks i, .tile-time { display: flex; align-items: center; height: 19px; padding: 0 4px; border-radius: 5px; background: rgba(0, 0, 0, 0.55); color: #fff; font: 600 11px/1 -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
 .tile-marks .bad { background: #b93b2b; }
 .tile-marks .good { background: #2f6b3f; }
-.tile-time { position: absolute; right: 6px; top: 6px; pointer-events: none; }
+.tile-time { gap: 3px; position: absolute; right: 6px; top: 6px; pointer-events: none; }
 
 .long .grid-scroll { scrollbar-width: none; }
 .long .grid-scroll::-webkit-scrollbar { display: none; }

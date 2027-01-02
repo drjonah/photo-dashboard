@@ -194,6 +194,8 @@ pub fn reasons(rows: &[FileRow], keep: &FileRow, chosen: Option<i64>, quality: &
     for r in rows.iter().filter(|r| r.id != keep.id) {
         let text = if small.contains(&r.id) && !small.contains(&keep.id) {
             "Smaller copy"
+        } else if r.kind == "video" && r.camera.is_none() && keep.camera.is_some() {
+            "Lost its camera details"
         } else {
             let diff = shots.and_then(|s| s.better(quality.get(&keep.id)?, quality.get(&r.id)?));
             match diff {

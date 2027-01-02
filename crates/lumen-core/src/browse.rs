@@ -112,7 +112,8 @@ pub fn item(db: &Db, fid: i64) -> Result<Value> {
     let mut copies = Vec::new();
     if let Some(full) = &r.full {
         let rows: Vec<FileRow> = db.read(|c| {
-            let mut stmt = c.prepare_cached(&format!("SELECT * FROM files WHERE {ITEM} AND full=?1 AND id!=?2 ORDER BY source, rel"))?;
+            let same = if r.parent.is_some() { "state='ok' AND parent IS NOT NULL" } else { ITEM };
+            let mut stmt = c.prepare_cached(&format!("SELECT * FROM files WHERE {same} AND full=?1 AND id!=?2 ORDER BY source, rel"))?;
             let rows = stmt.query_map(rusqlite::params![full, fid], file_from_row)?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })?;
