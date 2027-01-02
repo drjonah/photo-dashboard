@@ -176,11 +176,11 @@ export const lastSeen = store<number | null>(null);
 
 // ---- deciding ----
 
-const words = { delete: "marked to delete", keep: "kept" };
+const words = { delete: "staged", keep: "kept" };
 export const decide = (ids: number[], to: Decision) =>
   act(
     () => api.decide(ids, to),
-    (n) => (to ? `${count(n, "photo")} ${words[to]}` : `${count(n, "photo")} put back`) + (n < ids.length && to === "delete" ? `, ${num(ids.length - n)} protected` : ""),
+    (n) => (to ? `${count(n, "photo")} ${words[to]}` : `${count(n, "photo")} taken back`) + (n < ids.length && to === "delete" ? `, ${num(ids.length - n)} protected` : ""),
     true,
   );
 export const favorite = (ids: number[], on: boolean) => act(() => api.fav(ids, on));

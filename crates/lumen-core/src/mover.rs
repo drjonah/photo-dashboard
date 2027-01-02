@@ -1,9 +1,10 @@
 //! The only code that changes files on a drive.
 //!
-//! - Marked files move to a To Delete folder on their own drive. Nothing is deleted directly.
-//! - A copy only moves after it and the copy being kept were both read in full and match.
-//! - A photo with no other copy only moves, and is only deleted, when that was approved separately.
-//! - Before a copy is deleted for good, the surviving copy is read in full once more.
+//! - Staged photos stay where they are until the one step that deletes them.
+//! - A copy is only deleted after it and the copy being kept were both read in full and match.
+//! - A photo with no other copy is only deleted when it was counted, shown and approved as one.
+//! - Every file of a photo moves to a To Delete folder on its own drive first, and is deleted from
+//!   there, so a photo and its video go together or not at all.
 //! - Nothing is ever overwritten.
 //! - Each move is written down first, so a crash can't lose track of a file.
 
@@ -23,6 +24,7 @@ use crate::library::{self, file_from_row, FileRow, ITEM};
 use crate::scanner::mtime_ns;
 
 const CHANGED: &str = "It changed since the last scan. Scan the drive again";
+const MOVED_ON: &str = "Staging changed since you looked. Check the new total and try again.";
 const AWAY: &str = "The drive isn't plugged in";
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -159,10 +161,19 @@ fn settle(db: &Db) -> Result<()> {
 
 // ---- what is marked ----
 
+#[derive(Clone, Copy, PartialEq)]
+enum Class {
+    /// The same content is in a file that stays.
+    Copy,
+    /// Nothing else has this content.
+    Last,
+    /// It can't be checked until a drive is plugged in.
+    Waiting,
+}
+
 struct Marked {
     item: FileRow,
-    class: &'static str,
-    last: bool,
+    class: Class,
     need: Vec<i64>,
 }
 
@@ -208,39 +219,17 @@ fn review(db: &Db) -> Result<Vec<Marked>> {
                     }
                 }
             }
-            let class = match (need.is_empty(), last, item.shot != 0) {
-                (false, _, _) => "waiting",
-                (true, false, _) => "copy",
-                (true, true, true) => "last_shot",
-                (true, true, false) => "last",
+            let class = match (need.is_empty(), last) {
+                (false, _) => Class::Waiting,
+                (true, false) => Class::Copy,
+                (true, true) => Class::Last,
             };
             let mut need: Vec<i64> = need.into_iter().collect();
             need.sort_unstable();
-            out.push(Marked { item, class, last, need });
+            out.push(Marked { item, class, need });
         }
         Ok(out)
     })
-}
-
-pub fn summary(db: &Db) -> Result<Value> {
-    let rows = review(db)?;
-    let mut out = serde_json::Map::new();
-    for class in ["copy", "last", "last_shot", "waiting"] {
-        let these: Vec<&Marked> = rows.iter().filter(|r| r.class == class).collect();
-        out.insert(
-            class.into(),
-            json!({
-                "count": these.len(),
-                "bytes": these.iter().map(|r| r.item.item_size).sum::<i64>(),
-                "ids": these.iter().map(|r| r.item.id).collect::<Vec<_>>(),
-            }),
-        );
-    }
-    let mut need: Vec<i64> = rows.iter().flat_map(|r| r.need.iter().copied()).collect();
-    need.sort_unstable();
-    need.dedup();
-    out.insert("need".into(), json!(need));
-    Ok(Value::Object(out))
 }
 
 // ---- after a crash or an unplugged drive ----
@@ -299,40 +288,55 @@ fn log(c: &rusqlite::Connection, action: &str, drive: &str, path: &str, size: i6
 
 // ---- marked files -> To Delete ----
 
-pub fn move_marked(db: &Db, expected: i64, allow_last: bool, allow_shots: bool, work: &Work) -> Result<Value> {
-    let ready: Vec<Marked> = review(db)?
-        .into_iter()
-        .filter(|r| r.class == "copy" || (r.class == "last" && allow_last) || (r.class == "last_shot" && allow_shots))
-        .collect();
-    if ready.len() as i64 != expected {
-        return Err(Error::msg("The list changed since you looked. Check the new total and try again."));
+/// Work through items one by one. What goes wrong with one is noted, and the rest goes on.
+fn each<T>(
+    work: &Work,
+    srcs: &Sources,
+    items: &[T],
+    about: impl Fn(&T) -> (i64, i64, &str, i64),
+    mut f: impl FnMut(&T) -> Result<()>,
+) -> (i64, i64, Vec<Value>) {
+    let (mut n, mut bytes, mut held) = (0, 0, Vec::new());
+    for i in items {
+        if work.stopped() {
+            break;
+        }
+        let (id, source, rel, size) = about(i);
+        match f(i) {
+            Ok(()) => {
+                n += 1;
+                bytes += size;
+                work.step(size);
+            }
+            Err(_) if work.stopped() => break,
+            Err(e) => {
+                held.push(json!({"id": id, "path": format!("{} / {rel}", name_of(srcs, source)), "why": plain(e).to_string()}));
+                work.step(0);
+            }
+        }
     }
-    if ready.is_empty() {
-        return Err(Error::msg("Nothing is ready to move."));
+    (n, bytes, held)
+}
+
+/// Move marked items to To Delete and leave them there, which is how a deletion that was cut off
+/// looks. Items without another copy only go with `allow_last`.
+pub fn move_marked(db: &Db, expected: i64, allow_last: bool, work: &Work) -> Result<Value> {
+    let ready: Vec<Marked> =
+        review(db)?.into_iter().filter(|r| r.class == Class::Copy || (r.class == Class::Last && allow_last)).collect();
+    if ready.len() as i64 != expected {
+        return Err(Error::msg(MOVED_ON));
     }
     work.start("Moving to To Delete", ready.len());
     let srcs = sources(db)?;
     let batch: HashSet<i64> = ready.iter().map(|r| r.item.id).collect();
     let mut checked = HashMap::new();
-    let mut held = Vec::new();
-    let (mut moved, mut bytes) = (0, 0);
-    for r in &ready {
-        if work.stopped() {
-            break;
-        }
-        let item = &r.item;
-        match move_item(db, item.id, &srcs, &batch, r.last, &mut checked, work) {
-            Ok(()) => {
-                moved += 1;
-                bytes += item.item_size;
-                work.step(item.item_size);
-            }
-            Err(e) => {
-                held.push(json!({"id": item.id, "path": format!("{} / {}", name_of(&srcs, item.source), item.rel), "why": plain(e).to_string()}));
-                work.step(0);
-            }
-        }
-    }
+    let (moved, bytes, held) = each(
+        work,
+        &srcs,
+        &ready,
+        |r| (r.item.id, r.item.source, &r.item.rel, r.item.item_size),
+        |r| move_item(db, r.item.id, &srcs, &batch, r.class == Class::Last, &mut checked, work),
+    );
     settle(db)?;
     Ok(json!({"moved": moved, "bytes": bytes, "held": held.iter().take(200).collect::<Vec<_>>(), "held_count": held.len(), "stopped": work.stopped()}))
 }
@@ -532,13 +536,14 @@ struct Trashed {
     mtime: Option<i64>,
 }
 
-fn trashed(db: &Db) -> Result<Vec<Trashed>> {
+/// What is in To Delete: everything, or one item.
+fn trashed(db: &Db, item: Option<i64>) -> Result<Vec<Trashed>> {
     db.with(|c| {
         let mut stmt = c.prepare(
             "SELECT t.id, t.file, t.item, t.source, t.rel, t.trash_rel, t.size, t.full, f.mtime
-             FROM trash t LEFT JOIN files f ON f.id=t.file AND f.state='trashed' WHERE t.status='moved' ORDER BY t.id",
+             FROM trash t LEFT JOIN files f ON f.id=t.file AND f.state='trashed' WHERE t.status='moved' AND (?1 IS NULL OR t.item=?1) ORDER BY t.id",
         )?;
-        let rows = stmt.query_map([], |r| {
+        let rows = stmt.query_map([item], |r| {
             Ok(Trashed {
                 id: r.get(0)?,
                 file: r.get(1)?,
@@ -555,32 +560,130 @@ fn trashed(db: &Db) -> Result<Vec<Trashed>> {
     })
 }
 
-/// What is in To Delete now, counted in photos and videos the way the rest of the app counts.
-/// `last` have no other copy that is plugged in right now.
-pub fn trash_list(db: &Db) -> Result<Value> {
+// ---- staging: marked photos, and one step that deletes them ----
+
+/// A photo or video waiting to be deleted. Nearly all are only marked and still where they were.
+/// `files` are set for one that a deletion cut short has left in a To Delete folder.
+struct Staged {
+    id: i64,
+    source: i64,
+    rel: String,
+    bytes: i64,
+    class: Class,
+    shot: bool,
+    need: Vec<i64>,
+    files: Vec<Trashed>,
+}
+
+fn staged(db: &Db) -> Result<Vec<Staged>> {
     let srcs = sources(db)?;
-    let rows = trashed(db)?;
+    let rows = trashed(db, None)?;
     let safe = still_copied(db, &srcs, &rows)?;
-    let mut items: HashMap<i64, (i64, bool, bool)> = HashMap::new(); // bytes, here, last
-    for t in &rows {
-        let e = items.entry(t.item).or_insert((0, true, false));
-        e.0 += t.size;
-        e.1 &= root_of(&srcs, t.source).is_some();
-        e.2 |= !safe.contains(&t.id);
+    let mut out: Vec<Staged> = Vec::new();
+    let mut at: HashMap<i64, usize> = HashMap::new();
+    for t in rows {
+        let class = match root_of(&srcs, t.source) {
+            None => Class::Waiting,
+            Some(_) if safe.contains(&t.id) => Class::Copy,
+            Some(_) => Class::Last,
+        };
+        let i = *at.entry(t.item).or_insert_with(|| {
+            let need = if class == Class::Waiting { vec![t.source] } else { vec![] };
+            out.push(Staged { id: t.item, source: t.source, rel: t.rel.clone(), bytes: 0, class, shot: false, need, files: vec![] });
+            out.len() - 1
+        });
+        let s = &mut out[i];
+        s.bytes += t.size;
+        if class != Class::Copy {
+            s.class = class; // an item is only as safe as its least safe file
+        }
+        s.files.push(t);
     }
-    let sum = |keep: &dyn Fn(&(i64, bool, bool)) -> bool| {
-        let these: Vec<_> = items.values().filter(|i| keep(i)).collect();
-        json!({"count": these.len(), "bytes": these.iter().map(|i| i.0).sum::<i64>()})
+    out.extend(review(db)?.into_iter().map(|m| Staged {
+        id: m.item.id,
+        source: m.item.source,
+        bytes: m.item.item_size,
+        class: m.class,
+        shot: m.item.shot != 0,
+        need: m.need,
+        rel: m.item.rel,
+        files: vec![],
+    }));
+    Ok(out)
+}
+
+/// The totals that have to be shown before anything staged is deleted. `left` are in a To Delete
+/// folder already.
+pub fn staging(db: &Db) -> Result<Value> {
+    let all = staged(db)?;
+    let sum = |class: Class| {
+        let these: Vec<&Staged> = all.iter().filter(|s| s.class == class).collect();
+        json!({
+            "count": these.len(),
+            "bytes": these.iter().map(|s| s.bytes).sum::<i64>(),
+            "shots": these.iter().filter(|s| s.shot).count(),
+            "ids": these.iter().map(|s| s.id).collect::<Vec<_>>(),
+        })
     };
-    let mut last_ids: Vec<i64> = items.iter().filter(|(_, i)| i.2).map(|(id, _)| *id).collect();
-    last_ids.sort_unstable();
-    Ok(json!({
-        "all": sum(&|_| true),
-        "copies": sum(&|i| i.1 && !i.2),
-        "last": sum(&|i| i.1 && i.2),
-        "waiting": sum(&|i| !i.1),
-        "last_ids": last_ids,
-    }))
+    let mut need: Vec<i64> = all.iter().flat_map(|s| s.need.iter().copied()).collect();
+    need.sort_unstable();
+    need.dedup();
+    let left: Vec<i64> = all.iter().filter(|s| !s.files.is_empty()).map(|s| s.id).collect();
+    Ok(json!({"copies": sum(Class::Copy), "last": sum(Class::Last), "waiting": sum(Class::Waiting), "need": need, "left": left}))
+}
+
+/// Delete what is staged, for good. `copies` and `last` are the totals that were shown; None for
+/// `last` leaves everything without another copy staged.
+pub fn delete_staged(db: &Db, copies: i64, last: Option<i64>, work: &Work) -> Result<Value> {
+    let mut ready = staged(db)?;
+    ready.retain(|s| s.class != Class::Waiting);
+    let n_last = ready.iter().filter(|s| s.class == Class::Last).count() as i64;
+    if ready.len() as i64 - n_last != copies || last.is_some_and(|n| n != n_last) {
+        return Err(Error::msg(MOVED_ON));
+    }
+    ready.retain(|s| last.is_some() || s.class != Class::Last);
+    if ready.is_empty() {
+        return Err(Error::msg("Nothing to delete."));
+    }
+    work.start("Deleting", ready.len());
+    let srcs = sources(db)?;
+    let batch: HashSet<i64> = ready.iter().filter(|s| s.files.is_empty()).map(|s| s.id).collect();
+    let mut checked = HashMap::new();
+    let (deleted, bytes, held) = each(
+        work,
+        &srcs,
+        &ready,
+        |s| (s.id, s.source, &s.rel, s.bytes),
+        |s| delete_item(db, s, &srcs, &batch, &mut checked, work),
+    );
+    settle(db)?;
+    Ok(json!({"deleted": deleted, "bytes": bytes, "held": held.iter().take(200).collect::<Vec<_>>(), "held_count": held.len(), "stopped": work.stopped()}))
+}
+
+fn delete_item(
+    db: &Db,
+    s: &Staged,
+    srcs: &Sources,
+    batch: &HashSet<i64>,
+    checked: &mut HashMap<i64, String>,
+    work: &Work,
+) -> Result<()> {
+    let approved_last = s.class == Class::Last;
+    let left = !s.files.is_empty();
+    if !left {
+        move_item(db, s.id, srcs, batch, approved_last, checked, work)?;
+    }
+    // Check every file of the item before touching the first one. The ones that were just moved
+    // were read in full for that, along with the copy that stays.
+    let mut ready = Vec::new();
+    for t in trashed(db, Some(s.id))? {
+        let (root, path) = check_gone(db, &t, srcs, approved_last || !left, checked, work)?;
+        ready.push((t, root, path));
+    }
+    for (t, root, path) in ready {
+        delete_one(db, &t, &root, &path, name_of(srcs, t.source), approved_last)?;
+    }
+    Ok(())
 }
 
 /// Trash ids whose content is in a file that is on a plugged-in drive right now.
@@ -612,7 +715,7 @@ fn copies_of(db: &Db, full: &str) -> Result<Vec<FileRow>> {
 
 /// Put items back where they were. `items` are photo ids; None means everything.
 pub fn restore(db: &Db, items: Option<&[i64]>, work: &Work) -> Result<Value> {
-    let mut rows = trashed(db)?;
+    let mut rows = trashed(db, None)?;
     if let Some(items) = items {
         let want: HashSet<i64> = items.iter().copied().collect();
         rows.retain(|t| want.contains(&t.item));
@@ -673,84 +776,13 @@ fn restore_one(db: &Db, t: &Trashed, root: Option<PathBuf>, drive: &str) -> Resu
     Ok(())
 }
 
-/// Delete what is in To Delete for good. `copies` and `last` are the totals that were shown, as
-/// photos and videos; None for `last` leaves everything without another copy alone.
-pub fn empty(db: &Db, copies: i64, last: Option<i64>, work: &Work) -> Result<Value> {
-    let srcs = sources(db)?;
-    let rows = trashed(db)?;
-    let safe = still_copied(db, &srcs, &rows)?;
-    let mut items: HashMap<i64, Vec<Trashed>> = HashMap::new();
-    let mut order = Vec::new();
-    for t in rows {
-        if !items.contains_key(&t.item) {
-            order.push(t.item);
-        }
-        items.entry(t.item).or_default().push(t);
-    }
-    items.retain(|_, files| files.iter().all(|t| root_of(&srcs, t.source).is_some()));
-    let is_last = |files: &[Trashed]| files.iter().any(|t| !safe.contains(&t.id));
-    let n_last = items.values().filter(|f| is_last(f)).count() as i64;
-    if items.len() as i64 - n_last != copies || last.is_some_and(|n| n != n_last) {
-        return Err(Error::msg("To Delete changed since you looked. Check the new total and try again."));
-    }
-    let queue: Vec<(Vec<Trashed>, bool)> = order
-        .iter()
-        .filter_map(|id| items.remove(id))
-        .map(|files| {
-            let l = is_last(&files);
-            (files, l)
-        })
-        .filter(|(_, l)| last.is_some() || !l)
-        .collect();
-    if queue.is_empty() {
-        return Err(Error::msg("Nothing to delete."));
-    }
-    work.start("Deleting for good", queue.len());
-    let mut held = Vec::new();
-    let mut checked = HashMap::new();
-    let (mut deleted, mut bytes) = (0, 0);
-    'items: for (files, approved_last) in &queue {
-        if work.stopped() {
-            break;
-        }
-        let drive = name_of(&srcs, files[0].source);
-        // Check every file of the item before touching the first one.
-        let mut ready = Vec::new();
-        for t in files {
-            match check_gone(db, t, &srcs, *approved_last, &mut checked, work) {
-                Ok((root, path)) => ready.push((t, root, path)),
-                Err(e) => {
-                    held.push(json!({"id": t.item, "path": format!("{drive} / {}", t.rel), "why": plain(e).to_string()}));
-                    work.step(0);
-                    continue 'items;
-                }
-            }
-        }
-        let size: i64 = files.iter().map(|t| t.size).sum();
-        let mut all = true;
-        for (t, root, path) in ready {
-            if let Err(e) = delete_one(db, t, &root, &path, drive, *approved_last) {
-                held.push(json!({"id": t.item, "path": format!("{drive} / {}", t.rel), "why": plain(e).to_string()}));
-                all = false;
-                break;
-            }
-        }
-        if all {
-            deleted += 1;
-            bytes += size;
-        }
-        work.step(if all { size } else { 0 });
-    }
-    settle(db)?;
-    Ok(json!({"deleted": deleted, "bytes": bytes, "held": held.iter().take(200).collect::<Vec<_>>(), "held_count": held.len(), "stopped": work.stopped()}))
-}
-
-/// The last look before a file is gone for good.
+/// The last look before a file is gone for good. `settled` means that its copy was just checked, or
+/// that losing it was approved.
 fn check_gone(
     db: &Db,
     t: &Trashed,
     srcs: &Sources,
-    approved_last: bool,
+    settled: bool,
     checked: &mut HashMap<i64, String>,
     work: &Work,
 ) -> Result<(PathBuf, PathBuf)> {
@@ -763,7 +795,7 @@ fn check_gone(
     if !st.is_file() || st.len() as i64 != t.size || t.mtime.is_some_and(|m| m != mtime_ns(&st)) {
         return Err(Error::msg("The file in To Delete isn't the one that was moved there"));
     }
-    if approved_last {
+    if settled {
         return Ok((root, path));
     }
     let full = t.full.as_deref().ok_or_else(|| Error::msg("It was never compared with another copy"))?;

@@ -4,7 +4,7 @@ import { FilterBar, SearchBox } from "../Filters";
 import { bytes, clock, count, folderName, num, short } from "../format";
 import { Page } from "../Page";
 import { act, decide, look, say, state, undo, useAsk, usePref, useStore, useView, viewing } from "../store";
-import { Confirm, Empty, Icon, IconButton, Segments, useKeys } from "../ui";
+import { Empty, Icon, IconButton, Segments, useKeys } from "../ui";
 
 const STEP = 40;
 const without = ({ q: _, ...rest }: Filter): Filter => rest;
@@ -49,16 +49,9 @@ export function Groups({ similar }: { similar: boolean }) {
   return (
     <Page
       title={similar ? "Similar" : "Duplicates"}
-      sub={folders ? "Folders that are already somewhere else" : got && pile && (similar ? count(got.total, "group") : `${count(pile.count, "extra copy", "extra copies")}, ${bytes(pile.bytes)}`)}
+      sub={folders ? "Folders that are already somewhere else" : got && pile && got.total > 0 && (similar ? count(got.total, "group") : `${count(pile.count, "extra copy", "extra copies")}, ${bytes(pile.bytes)}`)}
       actions={!similar && !folders && safe && safe.ids.length > 0 && (
-        <Confirm
-          className="btn primary"
-          ask={`Mark ${count(safe.ids.length, "extra copy", "extra copies")}, ${bytes(safe.bytes)}? One of each stays.`}
-          yes="Mark them"
-          onYes={() => decide(safe.ids, "delete")}
-        >
-          Mark all extras
-        </Confirm>
+        <button className="btn primary" title="One of each stays" onClick={() => decide(safe.ids, "delete")}>Stage all {num(safe.ids.length)}</button>
       )}
       search={!folders && <SearchBox value={view.filter.q ?? ""} placeholder="Search here" onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} />}
       tools={
@@ -115,8 +108,8 @@ function Copies({ group, big }: { group: Group; big?: boolean }) {
           <small>{[keep.taken && short(keep.taken), keep.city, `${bytes(keep.size)} each`].filter(Boolean).join(" · ")}</small>
           <span className="grow" />
           <button className="btn" onClick={() => keepAll(group)}>Keep all<kbd hidden={!big}>K</kbd></button>
-          <button className="btn del" disabled={!extras.length} onClick={() => act(() => api.markExtras([group.key]), (n) => `${count(n, "extra copy", "extra copies")} marked to delete`, true)}>
-            <Icon name="trash" size={15} />{extras.length === 1 ? "Delete the extra" : `Delete ${extras.length} extras`}<kbd hidden={!big}>D</kbd>
+          <button className="btn del" disabled={!extras.length} onClick={() => act(() => api.markExtras([group.key]), (n) => `${count(n, "extra copy", "extra copies")} staged`, true)}>
+            <Icon name="trash" size={15} />{extras.length === 1 ? "Stage the extra" : `Stage ${extras.length} extras`}<kbd hidden={!big}>D</kbd>
           </button>
         </header>
         <ul>
@@ -128,7 +121,7 @@ function Copies({ group, big }: { group: Group; big?: boolean }) {
                 <button className="radio" disabled={kept} aria-label={kept ? "Keeping this one" : "Keep this one"} title={kept ? "Keeping this one" : "Keep this one"} onClick={() => act(() => api.keeper(i.id, false))}><Icon name="check" size={12} /></button>
                 <b>{driveName(drives, i.source)}</b>
                 <span title={i.rel}>{i.rel}</span>
-                <small>{[i.live ? "With its video" : "", i.protected ? "Protected" : "", off ? "Not plugged in" : "", kept ? "Keep" : i.decision === "delete" ? "Marked" : i.decision === "keep" ? "Kept too" : "Extra"].filter(Boolean).join(" · ")}</small>
+                <small>{[i.live ? "With its video" : "", i.protected ? "Protected" : "", off ? "Not plugged in" : "", kept ? "Keep" : i.decision === "delete" ? "Staged" : i.decision === "keep" ? "Kept too" : "Extra"].filter(Boolean).join(" · ")}</small>
               </li>
             );
           })}
@@ -158,13 +151,13 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
         <figcaption>
           <button className="radio" disabled={kept} aria-label={kept ? "Keeping this one" : "Keep this one"} title={kept ? "Keeping this one" : "Keep this one"} onClick={() => act(() => api.keeper(i.id, true))}><Icon name="check" size={12} /></button>
           <span>
-            <b>{kept ? "Keep" : i.decision === "delete" ? "Marked" : i.decision === "keep" ? "Kept too" : clock(i.taken)}</b>
+            <b>{kept ? "Keep" : i.decision === "delete" ? "Staged" : i.decision === "keep" ? "Kept too" : clock(i.taken)}</b>
             <small>
               <em className={mp(i) === most && items.some((o) => mp(o) < most) ? "best" : ""}>{i.width ? `${i.width} × ${i.height}` : ""}</em> {bytes(i.size)}{i.edited ? " · Edited" : ""}{i.fav ? " · Favorite" : ""}
             </small>
             {i.reason && <small>{i.reason}</small>}
           </span>
-          <IconButton icon="trash" label={i.decision === "delete" ? "Take back" : "Delete this one"} on={i.decision === "delete"} disabled={!!i.protected} onClick={() => decide([i.id], i.decision === "delete" ? null : "delete")} />
+          <IconButton icon="trash" label={i.decision === "delete" ? "Take back" : "Stage this one"} on={i.decision === "delete"} disabled={!!i.protected} onClick={() => decide([i.id], i.decision === "delete" ? null : "delete")} />
         </figcaption>
       </figure>
     );
@@ -176,14 +169,14 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
         <small>{count(items.length, "photo")}</small>
         <span className="grow" />
         <button className="btn" onClick={() => keepAll(group)}>Keep all<kbd hidden={!big}>K</kbd></button>
-        <button className="btn del" disabled={!others} onClick={() => markOthers(group)}><Icon name="trash" size={15} />Keep one, delete {others}<kbd hidden={!big}>D</kbd></button>
+        <button className="btn del" disabled={!others} onClick={() => markOthers(group)}><Icon name="trash" size={15} />Keep one, stage {others}<kbd hidden={!big}>D</kbd></button>
       </header>
       <div className={`alike-row${fits ? " fits" : ""}`}>{items.map(tile)}</div>
     </section>
   );
 }
 
-const markOthers = (g: Group) => act(() => api.markSimilar(g.key), (n) => (n ? `${count(n, "photo")} marked to delete` : "The others don't look enough like the kept one. Choose them yourself."), true);
+const markOthers = (g: Group) => act(() => api.markSimilar(g.key), (n) => (n ? `${count(n, "photo")} staged` : "The others don't look enough like the kept one. Choose them yourself."), true);
 
 function OneGroup({ group, at, total, onAt }: { group?: Group; at: number; total: number; onAt: (n: number) => void }) {
   const go = (n: number) => onAt(Math.max(0, Math.min(total - 1, n)));
@@ -193,7 +186,7 @@ function OneGroup({ group, at, total, onAt }: { group?: Group; at: number; total
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     switch (e.key) {
       case "k": keepAll(group); return true;
-      case "d": group.similar ? markOthers(group) : act(() => api.markExtras([group.key]), (n) => `${count(n, "extra copy", "extra copies")} marked to delete`, true); return true;
+      case "d": group.similar ? markOthers(group) : act(() => api.markExtras([group.key]), (n) => `${count(n, "extra copy", "extra copies")} staged`, true); return true;
       case "s": case "ArrowRight": go(at + 1); return true;
       case "ArrowLeft": go(at - 1); return true;
       case "1": case "2": case "3": case "4": case "5": case "6": case "7": case "8": case "9": {
@@ -248,8 +241,8 @@ function Folder({ m, open, onOpen }: { m: FolderMatch; open: boolean; onOpen: ()
         {end(m.keeper_source, m.keeper_dir, m.keeper_folders > 1 ? `and ${count(m.keeper_folders - 1, "other folder")}` : "Stays")}
         <span className="grow" />
         <button className="btn" onClick={onOpen} aria-expanded={open}>{open ? "Close" : "Compare"}</button>
-        <button className="btn del" onClick={() => act(() => api.markFolder(m.source, m.dir), (n) => (n ? `${count(n, "copy", "copies")} marked to delete` : (say("Nothing here is safe to mark", "bad"), null)), true)}>
-          <Icon name="trash" size={15} />Delete {num(m.clear)}, {bytes(m.bytes)}
+        <button className="btn del" onClick={() => act(() => api.markFolder(m.source, m.dir), (n) => (n ? `${count(n, "copy", "copies")} staged` : (say("Nothing here is safe to mark", "bad"), null)), true)}>
+          <Icon name="trash" size={15} />Stage {num(m.clear)}, {bytes(m.bytes)}
         </button>
       </header>
       {open && d && (

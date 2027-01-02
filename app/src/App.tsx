@@ -6,7 +6,7 @@ import { Drives } from "./pages/Drives";
 import { Groups } from "./pages/Groups";
 import { Log } from "./pages/Log";
 import { Photos } from "./pages/Photos";
-import { Trash } from "./pages/Trash";
+import { Staging } from "./pages/Staging";
 import { broken, go, refresh, route, state, undo, useStore, viewing, type Route } from "./store";
 import { Empty, Icon, useKeys, type IconName } from "./ui";
 import { Viewer } from "./Viewer";
@@ -59,7 +59,7 @@ function Current({ r }: { r: Route }) {
     case "shot": return <Photos key="shot" page="shot" pile="shot" one title="Screenshots" empty={<Empty icon="screen" title="No screenshots left" />} />;
     case "ideas": return <Photos key="ideas" page="ideas" pile="ideas" one title="Suggested" empty={<Empty icon="idea" title="Nothing to suggest">Lumen suggests photos that look weak or only practical, and learns from what you delete.</Empty>} />;
     case "rest": return <Photos key="rest" page="rest" pile="rest" one title="Everything else" empty={<Empty icon="rest" title="Nothing left to go through" />} />;
-    case "trash": return <Trash />;
+    case "staging": return <Staging />;
     case "drives": return <Drives />;
     case "log": return <Log />;
     default: return <Photos key="library" page="library" title="Library" empty={<Empty icon="library" title="No photos yet"><button className="btn" onClick={() => go("drives")}>See drives</button></Empty>} />;
@@ -77,9 +77,9 @@ const Mark = ({ size }: { size: number }) => (
 
 function Sidebar({ at }: { at: Route }) {
   const s = useStore(state)!;
-  const link = (page: string, icon: IconName, name: string, n?: number) => (
+  const link = (page: string, icon: IconName, name: string, n?: number, loud = false) => (
     <button className={at.page === page || (page === "drives" && at.page === "log") ? "on" : ""} aria-current={at.page === page ? "page" : undefined} onClick={() => go(page)}>
-      <Icon name={icon} /><span>{name}</span>{n ? <small>{num(n)}</small> : null}
+      <Icon name={icon} /><span>{name}</span>{n ? <small className={loud ? "loud" : undefined}>{num(n)}</small> : null}
     </button>
   );
   return (
@@ -98,7 +98,7 @@ function Sidebar({ at }: { at: Route }) {
         {link("shot", "screen", "Screenshots", s.piles.shot.count)}
         {link("ideas", "idea", "Suggested", s.piles.ideas.count)}
         {link("rest", "rest", "Everything else", s.piles.rest.count)}
-        {link("trash", "trash", "To Delete", s.piles.marked.count + s.trash.count)}
+        {link("staging", "trash", "Staging", s.piles.marked.count + s.trash.count, true)}
         <h2 />
         {link("drives", "drive", "Drives")}
       </div>

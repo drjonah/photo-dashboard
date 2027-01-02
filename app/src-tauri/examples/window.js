@@ -7,7 +7,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (f, ms = 15000) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
-      const v = f();
+      const v = await f();
       if (v) return v;
     }
     return f();
@@ -82,25 +82,32 @@
     // Decide, move, put back, delete.
     await open("dup");
     const before = await ask("state");
-    (await until(() => button("Mark all extras", "main")))?.click();
-    await sleep(700);
-    const yes = all("main .btn.danger, main .confirm .btn").find((b) => /mark/i.test(b.textContent) && b !== button("Mark all extras", "main"));
-    yes?.click();
+    (await until(() => button("Stage all", "main")))?.click();
     await sleep(1000);
     const marked = (await ask("state")).piles.marked.count;
-    say(marked === before.piles.dup.count, "every extra copy is marked", marked);
-    await open("trash");
-    (await until(() => button("Move", "main")))?.click();
-    say(await until(() => button(`See the ${marked}`) || /moved/.test(document.body.textContent), 30000), "they move to To Delete");
-    await open("trash");
-    all("main button").find((b) => b.textContent.startsWith("In the folder")).click();
-    await sleep(800);
-    (await until(() => all("main button:not(:disabled)").find((b) => b.textContent === "Put all back"), 30000))?.click();
-    for (const end = Date.now() + 30000; Date.now() < end && (await ask("trash")).all.count; ) await sleep(300);
-    say((await ask("review")) && (await ask("trash")).all.count === 0, "they can be put back");
+    say(marked === before.piles.dup.count, "every extra copy is staged", marked);
+    const waiting = async () => { const t = await ask("staging"); return t.copies.count + t.last.count; };
+    const confirm = async () => {
+      (await until(() => button("Delete ", "main .top")))?.click();
+      (await until(() => one("main .confirm .danger")))?.click(); // too soon, as in a double click
+      await sleep(900);
+      return one("main .confirm .danger");
+    };
+    await open("staging");
+    say(await until(() => painted(".tile img") > 0), "staged photos are shown");
+    (await until(() => button("Take all back", "main")))?.click();
+    say(await until(async () => !(await waiting()), 10000), "they can be taken back");
+    await open("dup");
+    (await until(() => button("Stage all", "main")))?.click();
+    await sleep(1000);
+    await open("staging");
+    const sure = await confirm();
+    say(!!sure && (await waiting()) === marked, "a double click doesn't delete", sure?.textContent);
+    sure?.click();
+    say(await until(async () => !(await waiting()), 60000), "one button deletes everything staged");
+    await sleep(1000);
     const after = await ask("state");
-    const kept = await Promise.all((await ask("grid", { pile: "library", filter: { sources: after.drives.map((d) => d.id) }, sort: "new" })).ids.map((id) => ask("item", { id })));
-    say(after.piles.marked.count === 0 && kept.filter((i) => i.decision === "keep").length === marked, "and count as kept", kept.filter((i) => i.decision === "keep").length);
+    say(after.library === before.library && after.piles.dup.count === 0, "one of each photo is left", after.library);
   } catch (e) {
     say(false, "the test itself", String(e?.stack || e?.message || e));
   }

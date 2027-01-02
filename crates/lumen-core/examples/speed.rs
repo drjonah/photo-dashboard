@@ -73,5 +73,5 @@ fn main() {
     time("one photo", || browse::item(db, n / 2).unwrap());
     let ids: Vec<i64> = (1..=5000).collect();
     time("mark 5,000 photos", || library::decide(db, &ids, Some("delete"), false).unwrap());
-    time("review what is marked", || mover::summary(db).unwrap());
+    time("open staging", || mover::staging(db).unwrap());
 }

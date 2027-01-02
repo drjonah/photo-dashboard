@@ -97,13 +97,8 @@ async fn extent(app: State<'_, Opened>, filter: Option<Value>) -> Answer {
 }
 
 #[tauri::command]
-async fn review(app: State<'_, Opened>) -> Answer {
-    go(app, |e| mover::summary(&e.db)).await
-}
-
-#[tauri::command]
-async fn trash(app: State<'_, Opened>) -> Answer {
-    go(app, |e| mover::trash_list(&e.db)).await
+async fn staging(app: State<'_, Opened>) -> Answer {
+    go(app, |e| mover::staging(&e.db)).await
 }
 
 #[tauri::command]
@@ -171,18 +166,13 @@ async fn mark_folder(app: State<'_, Opened>, source: i64, dir: String) -> Answer
 // ---- files ----
 
 #[tauri::command]
-async fn move_marked(app: State<'_, Opened>, expected: i64, allow_last: bool, allow_shots: bool) -> Answer {
-    go(app, move |e| e.move_marked(expected, allow_last, allow_shots)).await
-}
-
-#[tauri::command]
 async fn restore(app: State<'_, Opened>, ids: Option<Vec<i64>>) -> Answer {
     go(app, move |e| e.restore(ids.as_deref())).await
 }
 
 #[tauri::command]
-async fn empty_trash(app: State<'_, Opened>, copies: i64, last: Option<i64>) -> Answer {
-    go(app, move |e| e.empty(copies, last)).await
+async fn delete_staged(app: State<'_, Opened>, copies: i64, last: Option<i64>) -> Answer {
+    go(app, move |e| e.delete_staged(copies, last)).await
 }
 
 #[tauri::command]
@@ -361,8 +351,8 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, review, trash, log, trips, original,
-            decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, move_marked, restore, empty_trash, stop_job,
+            pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, staging, log, trips, original,
+            decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, restore, delete_staged, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
             index_pause, use_meaning, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove
         ])

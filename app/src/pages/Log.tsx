@@ -4,11 +4,18 @@ import { Page } from "../Page";
 import { go, useAsk } from "../store";
 import { Empty, IconButton } from "../ui";
 
-/** Every file that was moved, put back or deleted. */
+/** Every file that was deleted, moved or put back. */
 export function Log() {
   const rows = useAsk(api.log, ["log"]);
   const days = new Map<string, typeof rows>();
-  rows?.forEach((r) => days.set(r.at.slice(0, 10), [...(days.get(r.at.slice(0, 10)) ?? []), r]));
+  // A deletion moves the file first. Show both only when time passed between them.
+  const gone = new Map<string, number>();
+  const shown = rows?.filter((r) => {
+    const where = `${r.drive}/${r.path}`;
+    if (r.action === "Deleted for good") gone.set(where, Date.parse(r.at));
+    return !(r.action === "Moved to To Delete" && gone.has(where) && gone.get(where)! - Date.parse(r.at) < 60_000);
+  });
+  shown?.forEach((r) => days.set(r.at.slice(0, 10), [...(days.get(r.at.slice(0, 10)) ?? []), r]));
   return (
     <Page title={<><IconButton icon="back" label="Back" onClick={() => go("drives")} />Activity</>}>
       {!rows ? <div className="fill" /> : !rows.length ? <Empty icon="calendar" title="Nothing has been moved or deleted" /> : (

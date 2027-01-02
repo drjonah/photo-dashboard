@@ -156,20 +156,17 @@ impl Engine {
         f(&work)
     }
 
-    pub fn move_marked(&self, expected: i64, allow_last: bool, allow_shots: bool) -> Result<Value> {
+    /// Delete what is staged, for good. The totals are the ones that were shown.
+    pub fn delete_staged(&self, copies: i64, last: Option<i64>) -> Result<Value> {
         self.alone(|w| {
             // Once they are gone for good, nothing else shows that they were deleted.
             taste::remember(&self.db)?;
-            mover::move_marked(&self.db, expected, allow_last, allow_shots, w)
+            mover::delete_staged(&self.db, copies, last, w)
         })
     }
 
     pub fn restore(&self, items: Option<&[i64]>) -> Result<Value> {
         self.alone(|w| mover::restore(&self.db, items, w))
-    }
-
-    pub fn empty(&self, copies: i64, last: Option<i64>) -> Result<Value> {
-        self.alone(|w| mover::empty(&self.db, copies, last, w))
     }
 
     /// Stop after the file being worked on. What is already done stays done.
@@ -216,7 +213,7 @@ impl Engine {
                     |r| r.get(0),
                 )?;
                 if pending > 0 {
-                    return Err(Error::msg("This drive still has files in To Delete. Restore or delete them first."));
+                    return Err(Error::msg("This drive still has photos in Staging. Take them back or delete them first."));
                 }
                 for (table, id) in [("vision", "file"), ("scores", "file"), ("places", "file"), ("smart_fts", "rowid"), ("history", "file")] {
                     c.execute(&format!("DELETE FROM {table} WHERE {id} IN (SELECT id FROM files WHERE source=?1)"), [sid])?;

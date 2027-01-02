@@ -78,9 +78,9 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
             <IconButton icon="close" label="Clear selection (Esc)" onClick={clear} />
             <b>{num(ids.length)} selected</b>
             <span className="grow" />
-            <button className="btn keep" onClick={() => decide(ids, "keep").then(clear)} title="K"><Icon name="check" size={15} />Keep</button>
-            <button className="btn del" onClick={() => decide(ids, "delete").then(clear)} title="D"><Icon name="trash" size={15} />Delete</button>
-            {pile !== "library" ? null : <button className="btn" onClick={() => decide(ids, null).then(clear)}>Clear mark</button>}
+            <button className="btn keep" onClick={() => decide(ids, "keep").then(clear)} title="Keep (K)"><Icon name="check" size={15} />Keep</button>
+            <button className="btn del" onClick={() => decide(ids, "delete").then(clear)} title="Stage for deletion (D)"><Icon name="trash" size={15} />Stage</button>
+            {pile !== "library" ? null : <button className="btn" onClick={() => decide(ids, null).then(clear)}>Clear choice</button>}
             <button className="btn" onClick={() => favorite(ids, true).then(clear)} title="F"><Icon name="heart" size={15} />Favorite</button>
             <AlbumMenu ids={ids} className="btn" align="right" label={<><Icon name="album" size={15} />Album</>} />
             {album !== undefined && <button className="btn" onClick={() => act(() => api.removeFromAlbum(album, ids), () => "Removed from this album").then(clear)}>Remove from album</button>}
