@@ -58,6 +58,8 @@ Search understands file names, folders, cameras, places, dates, what is in the p
 
 Search by description finds `a dog on the beach` by what photos look like. It is off until you turn it on in Settings. It then downloads a 606 MB model from Hugging Face once ([CLIP ViT-B/32 by LAION](https://huggingface.co/laion/CLIP-ViT-B-32-DataComp.XL-s13B-b90K), MIT license) and keeps 300 MB of it. Nothing about your photos is sent. With it on, Suggested also learns from what you keep and delete, once there are at least 200 choices and it has proved right on them. To keep learning from photos that are gone, it keeps a list of 512 numbers for each, never the picture.
 
+People groups photos by face, and you say who it is. Giving two groups the same name joins them. It is off until you turn it on, under People or in Settings, which downloads a 39 MB model once ([SFace from OpenCV](https://huggingface.co/opencv/face_recognition_sface), Apache 2.0 license). A name works in any search, such as `anna beach`. Faces and names stay in the index on this computer. Turning it off forgets all of them. Needs macOS.
+
 The map is drawn on this computer. Its optional street view loads tiles from openfreemap.org, and is off until you turn it on.
 
 | Key | |
@@ -104,6 +106,12 @@ The model itself is tested when you point to a copy of it and a folder of JPEGs.
 
 ```
 LUMEN_MODEL=<folder> LUMEN_PICS=<folder> LUMEN_SEARCH="a dog|a red car" cargo test --release -p lumen-core --test meaning -- --nocapture
+```
+
+To test People with the real model, point to a copy of it. It has to tell apart the four made-up people in the sample library.
+
+```
+LUMEN_FACES=<face_recognition_sface_2021dec.onnx> cargo test --release -p lumen-core --test people_mac -- --nocapture
 ```
 
 `cargo run --release -p lumen-core --example speed` times every page on a library of 100,000 made-up entries.

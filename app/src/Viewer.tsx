@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, fileUrl, pic, type Item } from "./api";
+import { api, facePic, fileUrl, pic, type Item } from "./api";
 import { bytes, clock, count, date, num, place, seconds, short } from "./format";
 import { act, ADVANCE, AUTOPLAY, decide, favorite, go, lastSeen, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
-import { Icon, IconButton, Menu, MenuItem, useKeys } from "./ui";
+import { Editable, Icon, IconButton, Menu, MenuItem, useKeys } from "./ui";
 import { PhoneViewer } from "./PhoneViewer";
 import { FIT, ZoomPhoto, type View } from "./Zoom";
 
@@ -204,6 +204,7 @@ function Details({ item, names }: { item: Item; names?: { id: number }[] }) {
         {d && <><dt>Taken</dt><dd><button className="link" onClick={() => jump("library", { from: ymd, to: ymd })}>{d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</button><br />{clock(item.taken)}</dd></>}
         {item.city && <><dt>Place</dt><dd><button className="link" onClick={() => jump("library", { city: item.city! })}>{place(item)}</button></dd></>}
         {item.camera && <><dt>Camera</dt><dd><button className="link" onClick={() => jump("library", { camera: item.camera! })}>{item.camera}</button></dd></>}
+        {item.people.length > 0 && <><dt>People</dt><dd className="faces"><Faces item={item} /></dd></>}
         {item.labels.length > 0 && <><dt>Shows</dt><dd className="tags">{item.labels.map((l) => <button key={l} onClick={() => jump("library", { q: l })}>{l}</button>)}</dd></>}
         {item.album_list.length > 0 && (
           <><dt>Albums</dt><dd className="tags">{item.album_list.map((a) => (
@@ -227,6 +228,19 @@ function Details({ item, names }: { item: Item; names?: { id: number }[] }) {
       </dl>
     </>
   );
+}
+
+/** Who is in the photo. Each can be named, or corrected when it is someone else. */
+function Faces({ item }: { item: Item }) {
+  const known = useAsk(api.people, ["people"])?.flatMap((p) => p.name ?? []);
+  const call = (face: number, name: string) => act(() => api.nameFace(face, name));
+  return item.people.map(({ face, person, name }) => (
+    <div key={face}>
+      <button aria-label={name ? `Photos of ${name}` : "Photos of this person"} disabled={!person} onClick={() => (close(), go(`people/${person}`))}><img src={facePic(face)} alt="" /></button>
+      <Editable value={name ?? ""} hint="Add a name" label={name ? "Say who it is instead" : "Add a name"} known={known} onSave={(n) => call(face, n)} />
+      {person && name && <IconButton icon="close" label={`Not ${name}`} onClick={() => act(() => api.notPerson(person, [item.id]), () => `Not ${name}`)} />}
+    </div>
+  ));
 }
 
 export function Spot({ drive, rel, on, note, lock }: { drive: string; rel: string; on: boolean; note?: string; lock?: boolean }) {

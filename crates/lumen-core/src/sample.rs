@@ -566,6 +566,7 @@ pub fn build(dir: &Path) -> Result<[(PathBuf, &'static str); 3]> {
     for s in pick("wallpaper").take(3) {
         copy(&s.path, &old.join("Misc").join(s.path.file_name().unwrap_or_default()))?;
     }
+    portraits(&main.join("Photos/People"))?;
     // Real photos from the repository, when it is there, so search by content can be tried.
     let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../photocleanup/sample_media");
     for (name, as_name, day, at) in [
@@ -583,6 +584,36 @@ pub fn build(dir: &Path) -> Result<[(PathBuf, &'static str); 3]> {
     }
     fs::write(dir.join("ready"), now())?;
     Ok(out)
+}
+
+/// Made-up people, so that naming them can be tried. See NOTICE.txt beside them.
+const PEOPLE: [(&str, [&[u8]; 5]); 4] = {
+    macro_rules! five {
+        ($name:literal) => {
+            ($name, [
+                include_bytes!(concat!("../data/people/", $name, "-1.jpg")),
+                include_bytes!(concat!("../data/people/", $name, "-2.jpg")),
+                include_bytes!(concat!("../data/people/", $name, "-3.jpg")),
+                include_bytes!(concat!("../data/people/", $name, "-4.jpg")),
+                include_bytes!(concat!("../data/people/", $name, "-5.jpg")),
+            ])
+        };
+    }
+    [five!("anna"), five!("omar"), five!("lena"), five!("theo")]
+};
+
+/// Each of them on five days of their own.
+fn portraits(to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for (n, (_, photos)) in PEOPLE.iter().enumerate() {
+        for (i, photo) in photos.iter().enumerate() {
+            let at = to.join(format!("IMG_{}.JPG", 7001 + i * PEOPLE.len() + n));
+            fs::write(&at, photo)?;
+            let day = NaiveDate::from_ymd_opt(2024, 1 + 2 * i as u32, 3 + 5 * n as u32).unwrap();
+            add_exif(&at, "iPhone 13 Pro", day.and_hms_opt(11 + n as u32, 5 * i as u32, 0).unwrap(), Some(HOME))?;
+        }
+    }
+    Ok(())
 }
 
 /// A pretend iPhone: a trip that is on the drives already, a few photos that were converted on the

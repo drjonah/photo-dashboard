@@ -19,8 +19,9 @@ use crate::import;
 use crate::indexer;
 use crate::library::{self, ITEM, ONE};
 use crate::meaning::{self, Finder};
-use crate::model::Model;
+use crate::model::{Model, FACES, SEARCH};
 use crate::mover::{self, Work};
+use crate::people;
 use crate::phone;
 use crate::taste;
 use crate::scanner::{self, ScanCtl, ScanStatus};
@@ -55,6 +56,7 @@ pub struct Engine {
     busy: Arc<Mutex<Busy>>,
     index: Arc<indexer::Ctl>,
     model: Arc<Model>,
+    faces: Arc<Model>,
     finder: Arc<Finder>,
     learned: Arc<Mutex<Learned>>,
     index_again: Arc<Mutex<bool>>,
@@ -90,7 +92,8 @@ impl Engine {
         index.paused.store(db.setting("index_paused")?.as_deref() == Some("1"), Ordering::SeqCst);
         let e = Self {
             thumbs: Arc::new(Thumbs::new(&db.home, Settings::load(&db)?.previews)),
-            model: Arc::new(Model::new(&db.home, db.setting("meaning")?.as_deref() == Some("1"))),
+            model: Arc::new(Model::new(&db.home, SEARCH, db.setting("meaning")?.as_deref() == Some("1"))),
+            faces: Arc::new(Model::new(&db.home, FACES, db.setting("people")?.as_deref() == Some("1"))),
             finder: Default::default(),
             learned: Default::default(),
             db,
@@ -104,7 +107,10 @@ impl Engine {
         *e.connected.lock() = e.plugged_in()?;
         if e.db.setting("meaning")?.as_deref() == Some("1") {
             // Goes on with a download that was cut off.
-            e.get_model();
+            e.get_model(&e.model);
+        }
+        if e.db.setting("people")?.as_deref() == Some("1") {
+            e.get_model(&e.faces);
         }
         Ok(e)
     }
@@ -375,6 +381,7 @@ impl Engine {
 
     fn analyze(&self, ctl: &indexer::Ctl) -> Result<()> {
         indexer::run(&self.db, &self.thumbs, ctl)?;
+        people::pass(&self.db, &self.thumbs, ctl, &self.faces)?;
         meaning::pass(&self.db, &self.thumbs, ctl, &self.model)?;
         if self.model.ready() {
             taste::learn(&self.db)?;
@@ -437,7 +444,7 @@ impl Engine {
     pub fn use_meaning(&self, on: bool) -> Result<()> {
         self.db.set_setting("meaning", if on { "1" } else { "0" })?;
         if on {
-            self.get_model();
+            self.get_model(&self.model);
             if self.model.ready() {
                 self.start_index();
             }
@@ -449,9 +456,9 @@ impl Engine {
         Ok(())
     }
 
-    fn get_model(&self) {
+    fn get_model(&self, model: &Arc<Model>) {
         let e = self.clone();
-        self.model.get(move || {
+        model.get(move || {
             e.db.bump();
             e.start_index();
         });
@@ -460,6 +467,36 @@ impl Engine {
     /// Photos that look like what was typed and that `library::grid` doesn't find, best first.
     pub fn looks_like(&self, pile: &str, filter: &Value) -> Result<Value> {
         self.finder.grid(&self.db, &self.model, pile, filter)
+    }
+
+    // ---- people ----
+
+    /// Turning it on downloads the model first. Turning it off forgets every face and name.
+    pub fn use_people(&self, on: bool) -> Result<()> {
+        self.db.set_setting("people", if on { "1" } else { "0" })?;
+        if on {
+            self.get_model(&self.faces);
+            if self.faces.ready() {
+                self.start_index();
+            }
+        } else {
+            self.faces.remove();
+            people::forget(&self.db, &self.thumbs)?;
+        }
+        self.db.bump();
+        Ok(())
+    }
+
+    /// A small square JPEG of a face.
+    pub fn face_path(&self, face: i64) -> Result<Option<PathBuf>> {
+        let key = format!("face-{face}");
+        if let Some(p) = self.thumbs.cached(&key, 240) {
+            return Ok(Some(p));
+        }
+        let Some((photo, place)) = people::whereabouts(&self.db, face)? else { return Ok(None) };
+        let Some(from) = self.thumb_path(photo, 2048)? else { return Ok(None) };
+        let to = self.thumbs.path_for(&key, 240);
+        Ok(people::portrait(&from, place, &to).map(|()| to))
     }
 
     // ---- settings ----
@@ -477,7 +514,7 @@ impl Engine {
                 "small": small,
                 "large": large,
                 "index": index,
-                "model": size(self.model.weights()),
+                "models": size(self.model.weights()) + size(self.faces.weights()),
                 "free": drives::usage(home).map(|(total, used)| total.saturating_sub(used)),
             },
         }))
@@ -566,6 +603,7 @@ impl Engine {
             "index": self.index.status(),
             "phone": self.phone.status(),
             "meaning": self.model.status(),
+            "people": self.faces.status(),
         }))
     }
 
@@ -591,7 +629,8 @@ impl Engine {
             "albums": albums::list_albums(&self.db)?,
             "favorites": favorites,
             "trips": trips,
-            "analysis_left": indexer::pending(&self.db)?.max(meaning::pending(&self.db, &self.model)?),
+            "people": people::count(&self.db)?,
+            "analysis_left": indexer::pending(&self.db)?.max(meaning::pending(&self.db, &self.model)?).max(people::pending(&self.db, &self.faces)?),
             "sample": self.sample,
         }))
     }

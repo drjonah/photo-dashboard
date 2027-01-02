@@ -15,6 +15,7 @@ export function FilterBar({ pile, base = {}, view, onView, sortable = true }: { 
   const drives = useStore(state)?.drives ?? [];
   // Each list shows what the other filters leave, so it never leads to an empty page.
   const facets = useAsk(() => api.facets(pile, all), [pile, all]);
+  const people = useAsk(api.people, ["people"])?.filter((p) => p.name) ?? [];
   const set = (v: Partial<Filter>) => {
     const next: Filter = { ...f, ...v };
     for (const k of Object.keys(next) as (keyof Filter)[]) if (next[k] === undefined) delete next[k];
@@ -69,6 +70,17 @@ export function FilterBar({ pile, base = {}, view, onView, sortable = true }: { 
           </div>
         )}
       </Menu>
+      {!base.person && people.length > 0 && (
+        <Menu on={!!f.person} label={label(people.find((p) => p.id === f.person)?.name ?? "Person", !!f.person, { person: undefined })}>
+          {(close) => (
+            <div className="menu-scroll">
+              {people.map((p) => (
+                <MenuItem key={p.id} on={f.person === p.id} note={num(p.count)} onClick={() => (set({ person: p.id }), close())}>{p.name}</MenuItem>
+              ))}
+            </div>
+          )}
+        </Menu>
+      )}
       <Menu on={!!f.camera} label={label(f.camera === "-" ? "No camera" : (f.camera ?? "Camera"), !!f.camera, { camera: undefined })}>
         {(close) => (
           <div className="menu-scroll">
