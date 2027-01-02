@@ -13,11 +13,22 @@ use crate::drives;
 use crate::error::Result;
 use crate::library::ITEM;
 use crate::places;
+use crate::recommend::{self, Quality};
 use crate::thumbs::Thumbs;
 use crate::vision;
 
-const PENDING: &str = "state='ok' AND parent IS NULL AND kind IN ('photo','video') AND quick IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM vision v WHERE v.file=files.id AND v.quick=files.quick)";
+const WANTED: &str = "state='ok' AND parent IS NULL AND kind IN ('photo','video') AND quick IS NOT NULL";
+const SEEN: &str = "EXISTS (SELECT 1 FROM vision v WHERE v.file=files.id AND v.quick=files.quick)";
+
+fn pending_sql() -> String {
+    // Photos looked at before there were scores still need one.
+    let scored = if vision::can_score() {
+        "(kind!='photo' OR EXISTS (SELECT 1 FROM scores s WHERE s.file=files.id AND s.quick=files.quick))"
+    } else {
+        "1"
+    };
+    format!("{WANTED} AND NOT ({SEEN} AND {scored})")
+}
 
 /// Progress, and how to make the work give way.
 #[derive(Default)]
@@ -51,7 +62,7 @@ impl Ctl {
 
 /// How many pictures are still to be looked at.
 pub fn pending(db: &Db) -> Result<i64> {
-    db.read(|c| Ok(c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {PENDING}"), [], |r| r.get(0))?))
+    db.read(|c| Ok(c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {}", pending_sql()), [], |r| r.get(0))?))
 }
 
 pub fn run(db: &Db, thumbs: &Thumbs, ctl: &Ctl) -> Result<()> {
@@ -69,7 +80,7 @@ pub fn run(db: &Db, thumbs: &Thumbs, ctl: &Ctl) -> Result<()> {
 /// IDs are used again after a file leaves the library, so nothing may be left behind under one.
 fn drop_orphans(db: &Db) -> Result<()> {
     db.tx(|c| {
-        for (table, id) in [("vision", "file"), ("places", "file"), ("smart_fts", "rowid")] {
+        for (table, id) in [("vision", "file"), ("scores", "file"), ("places", "file"), ("smart_fts", "rowid")] {
             c.execute(&format!("DELETE FROM {table} WHERE {id} NOT IN (SELECT id FROM files)"), [])?;
         }
         Ok(())
@@ -134,7 +145,7 @@ fn vision_pass(db: &Db, thumbs: &Thumbs, ctl: &Ctl) -> Result<()> {
     use rayon::prelude::*;
     let todo: Vec<Todo> = db.with(|c| {
         // Newest first, so search is useful for recent photos early on.
-        let mut stmt = c.prepare(&format!("SELECT id, source, rel, kind, quick FROM files WHERE {PENDING} ORDER BY taken DESC, id DESC"))?;
+        let mut stmt = c.prepare(&format!("SELECT id, source, rel, kind, quick FROM files WHERE {} ORDER BY taken DESC, id DESC", pending_sql()))?;
         let rows = stmt.query_map([], |r| Ok(Todo { id: r.get(0)?, source: r.get(1)?, rel: r.get(2)?, kind: r.get(3)?, quick: r.get(4)? }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     })?;
@@ -145,33 +156,38 @@ fn vision_pass(db: &Db, thumbs: &Thumbs, ctl: &Ctl) -> Result<()> {
             return Ok(());
         }
         let roots = roots(db)?;
-        let seen: Vec<Option<(String, String)>> = quiet_pool().install(|| {
+        let seen: Vec<Option<(String, String, Option<Quality>)>> = quiet_pool().install(|| {
             part.par_iter()
                 .map(|t| {
                     // The same picture on another drive was already looked at.
-                    let known = db.read(|c| {
+                    let known: Result<Option<(String, String)>> = db.read(|c| {
                         Ok(c.query_row("SELECT labels, ocr FROM vision WHERE quick=?1 LIMIT 1", [&t.quick], |r| Ok((r.get(0)?, r.get(1)?)))
                             .optional()?)
                     });
-                    if let Ok(Some(known)) = known {
-                        return Some(known);
+                    let score = t.kind == "photo" && vision::can_score();
+                    let quality = if score { db.read(|c| recommend::known(c, &t.quick)).ok().flatten() } else { None };
+                    if let (Ok(Some((labels, ocr))), true) = (&known, quality.is_some() || !score) {
+                        return Some((labels.clone(), ocr.clone(), quality));
                     }
                     let path = roots.get(&t.source)?.join(&t.rel);
                     if !path.is_file() {
                         return None;
                     }
+                    if let Ok(Some((labels, ocr))) = known {
+                        return Some((labels, ocr, Some(vision::score(&path).ok()?)));
+                    }
                     if !thumbs.have(&t.quick, 480) {
                         thumbs.get(&t.quick, 480, &path, &t.kind);
                     }
                     let got = vision::analyze(&path, &t.kind).ok()?;
-                    Some((got.labels.to_string(), got.ocr))
+                    Some((got.labels.to_string(), got.ocr, got.quality))
                 })
                 .collect()
         });
         // What failed is not written down, so it is tried again next time.
         db.tx(|c| {
             for (t, got) in part.iter().zip(&seen) {
-                let Some((labels, ocr)) = got else { continue };
+                let Some((labels, ocr, quality)) = got else { continue };
                 let same = c.execute(
                     "UPDATE files SET labels=?1, ocr=?2 WHERE id=?3 AND quick=?4",
                     params![labels_of(labels), ocr, t.id, t.quick],
@@ -181,6 +197,9 @@ fn vision_pass(db: &Db, thumbs: &Thumbs, ctl: &Ctl) -> Result<()> {
                         "INSERT OR REPLACE INTO vision(file,quick,labels,ocr,at) VALUES(?1,?2,?3,?4,?5)",
                         params![t.id, t.quick, labels, ocr, now()],
                     )?;
+                    if let Some(q) = quality {
+                        recommend::save(c, t.id, &t.quick, q)?;
+                    }
                     refresh_fts(c, t.id)?;
                 }
             }

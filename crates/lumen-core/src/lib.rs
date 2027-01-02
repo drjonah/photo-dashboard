@@ -21,6 +21,7 @@ pub mod mover;
 pub mod mp4;
 pub mod phash;
 pub mod places;
+pub mod recommend;
 pub mod sample;
 pub mod scanner;
 pub mod search;

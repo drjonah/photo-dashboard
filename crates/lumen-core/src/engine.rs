@@ -190,7 +190,7 @@ impl Engine {
                 if pending > 0 {
                     return Err(Error::msg("This drive still has files in To Delete. Restore or delete them first."));
                 }
-                for (table, id) in [("vision", "file"), ("places", "file"), ("smart_fts", "rowid"), ("history", "file")] {
+                for (table, id) in [("vision", "file"), ("scores", "file"), ("places", "file"), ("smart_fts", "rowid"), ("history", "file")] {
                     c.execute(&format!("DELETE FROM {table} WHERE {id} IN (SELECT id FROM files WHERE source=?1)"), [sid])?;
                 }
                 c.execute("DELETE FROM files WHERE source=?1", [sid])?;
