@@ -1,61 +1,28 @@
-# Lumen — Dark studio
+# Design notes
 
-Lumen is a desktop photo library. The window is a dark studio: photos carry the color, chrome stays quiet.
+A dark studio: the photos carry the color, and everything else stays quiet.
+
+## Rules
+
+1. **Photos first.** Rows of photos fill the width of the window. Text and controls appear only where they are needed.
+2. **No pop-ups.** A confirmation replaces the button that was pressed, in place. Nothing floats over the photos except the viewer and the actions for what is selected.
+3. **Say what will happen, with the number.** "Delete 12", not "Confirm". A photo with no other copy is counted on its own, and never folded into a total.
+4. **Come back to the same place.** Closing a photo or leaving a page keeps the scroll position, the filters and the last photo.
+5. **Everything works from the keyboard**, and every mark can be undone.
+6. **Plain words.** Sentence case. No instructions for things that explain themselves.
 
 ## Window
 
-```
-┌────────────┬──────────────────────────────────────────┐
-│ Lumen      │  Title                         search    │
-│ FIND       │                                          │
-│ Library    │  content                                 │
-│ Search     │                                          │
-│ Events     │                                          │
-│ Favorites  │                                          │
-│ Albums     │                                          │
-│ On this day│                                          │
-│ Map        │                                          │
-│ CLEAN      │                                          │
-│ Duplicates │                                          │
-│ Similar    │                                          │
-│ Screenshots│                                          │
-│ Everything │                                          │
-│ To Delete  │                                          │
-│ Drives     │                                          │
-└────────────┴──────────────────────────────────────────┘
-```
+The sidebar is the only navigation: finding photos on top, cleaning up below, then Drives. Each page has a title with its count, a search field, one line of filters, and its content.
 
-- Sidebar is the only primary navigation.
-- `#/` and `#/library` open Library.
-- Cleanup piles are `#/clean/dup`, `sim`, `shot`, `rest`.
-- Search is `#/search?q=`.
-- Drives holds add, scan, pause, reorder, and remove.
-- Settings holds Vision/places indexing and CLIP opt-in.
-- Viewer is a full-window overlay.
+Drives has storage for each drive, folder rules, analysis, and Activity. The order of the drives decides which copy of a duplicate is kept, so they can be dragged into place.
 
 ## Color
 
-| Token | Value | Use |
-| --- | --- | --- |
-| `--bg` | `#121212` | window |
-| `--bg-sidebar` | `#0e0e0e` | sidebar |
-| `--bg-elev` | `#1c1c1c` | cards, fields |
-| `--ink` | `#f3f3f3` | text |
-| `--mute` | `#9a9a9a` | secondary text |
-| `--line` | `#2a2a2a` | hairlines |
-| `--accent` | `#F5A524` | selection, primary buttons, keep ring |
-| `--danger` | `#e25b4a` | delete, empty |
+The values are at the top of [`styles.css`](../app/src/styles.css). Amber means selected or active. Red means deletion and nothing else. Green means kept.
 
-Type is the system UI font. Body 13px. Page title 22px.
+Type is the system font at 13 px, and page titles are 19 px. Photos are almost square-cornered in the grid, and clearly rounded only as covers.
 
-## Interaction
+## Confirming
 
-1. Find tiles open the viewer. Clean tiles select. D and K mark the selection.
-2. Destructive actions stay confirmed. Empty still asks. Last copies still need the checkbox. Protected folders still cannot be marked.
-3. Keyboard: `/` search, Esc closes the viewer, arrows move in the viewer, F favorites.
-4. Unplugged drives stay in the library. Opening an original asks you to plug the drive in.
-5. Scan and index progress is a 2px amber line under the title row. Errors stay on screen.
-
-## Safety copy
-
-Nothing is deleted until you confirm. Every last copy is protected.
+A confirmation ignores clicks for its first 0.6 seconds, so a double click can't both ask and answer.

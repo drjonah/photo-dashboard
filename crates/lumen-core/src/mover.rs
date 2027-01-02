@@ -485,7 +485,10 @@ fn rename_all(db: &Db, plan: &[Step], item_id: i64, root: &Path, drive: &str) ->
                 Ok(c.last_insert_rowid())
             })?;
             if let Err(e) = rename_new(&step.path, &dst) {
-                db.with(|c| Ok(c.execute("DELETE FROM trash WHERE id=?1", [tid])?))?;
+                // If the drive went away the file may have moved after all. `recover` looks later.
+                if occupied(&step.path) {
+                    db.with(|c| Ok(c.execute("DELETE FROM trash WHERE id=?1", [tid])?))?;
+                }
                 return Err(e.into());
             }
             done.push((tid, step, dst));

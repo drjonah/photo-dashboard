@@ -1,53 +1,93 @@
 # Lumen
 
-A desktop photo library for finding pictures and clearing duplicates, screenshots, and unwanted shots off any number of drives. It runs on this Mac. Photos are never uploaded.
-
-The previous Python app remains in `photocleanup/` as the behavioral reference.
+A desktop photo library for finding pictures and clearing out duplicates, screenshots and unwanted shots on any number of drives. Everything runs on this computer, and photos are never uploaded.
 
 ## Start it
 
-- **Try sample drives:** from the repo root, `LUMEN_SAMPLE=1 npm --prefix app run tauri dev`
-- **Use your own photos:** `npm --prefix app run tauri dev`, then add a folder on Drives.
+| | |
+| --- | --- |
+| Look around with made-up photos | `LUMEN_SAMPLE=1 npm --prefix app run tauri dev` |
+| Use your own photos | `npm --prefix app run tauri dev`, then add a folder on Drives |
+| Build the app | `npm --prefix app run tauri build -- --bundles app` |
 
-A release build is `npm --prefix app run tauri build`. The app bundle is `Lumen.app`. Sample mode for a packaged build: `LUMEN_SAMPLE=1 LUMEN_ROOT="$PWD" ./target/release/bundle/macos/Lumen.app/Contents/MacOS/lumen`.
+Run `npm --prefix app install` once first. The build ends up in `target/release/bundle/macos/Lumen.app`.
 
-Needs the Xcode command-line tools. ffmpeg is used for video thumbnails; a copy next to the app binary is preferred, otherwise `ffmpeg` on `PATH`. To ship the sidecar, copy an LGPL `ffmpeg` and `ffprobe` into `Lumen.app/Contents/MacOS/`.
+It needs Rust, Node 22.6 or later and the Xcode command-line tools. Pictures of videos also need `ffmpeg`, next to the app's program or on the `PATH`.
 
-Before pointing Lumen at a real drive, copy a few photos to a folder and add that folder.
+The sample library is drawn the first time and kept in `~/Library/Application Support/Lumen Sample`. Set `LUMEN_SAMPLE_DIR` to keep it somewhere else. It never reads your own library.
+
+Before pointing Lumen at a real drive, copy a few photos to a folder and try that.
 
 ## How it works
 
-1. **Scan.** Reads HEIC, JPG, PNG, MOV and MP4. Scanning never changes a file. Pause is allowed. A rescan reads only new or changed files. Unplugged drives stay in the list.
-2. **Review.** Four piles: Duplicates, Similar, Screenshots, Everything else. Files are identical only after a full SHA-256 match. Similar photos look alike but are not identical, so moving one still needs last-copy approval.
-3. **Move.** Marked files go to `To Delete (Photo Cleanup)` on their own drive. Restore puts them back. Nothing is overwritten.
-4. **Empty.** Deletes those files for good, and only after you confirm.
+1. **Scan.** Reads the photos and videos in the folders you add. Scanning never changes a file. A later scan reads only what is new or changed.
+2. **Review.** Duplicates, Similar, Screenshots, and Everything else. Mark what should go.
+3. **Move.** Marked files move to `To Delete (Photo Cleanup)` on their own drive, and can be put back from there.
+4. **Delete.** Only what is in To Delete can be deleted for good, and only after you confirm the total.
 
-The first drive in the list keeps its copy of a duplicate, unless another copy has more parts, such as a Live Photo video.
+The highest drive in the list keeps its copy of a duplicate, unless another copy has more parts, such as the video of a live photo.
+
+The library shows one of each photo, however many copies there are. Unplugged drives stay in it, with the small pictures that were kept.
+
+## What keeps photos safe
+
+All changes to files are in [`mover.rs`](crates/lumen-core/src/mover.rs).
+
+- Two files are duplicates only when their whole contents match (SHA-256). Similar photos are never treated as copies.
+- Before a duplicate moves, it and the copy being kept are both read in full again. Before it is deleted for good, the surviving copy is read once more. A copy on an unplugged drive doesn't count.
+- A photo with no other copy has to be approved separately, both to move and to delete.
+- Protected folders can't be marked. Nothing is ever overwritten.
+- A move is written down before it happens, so a crash or a pulled cable can't lose track of a file.
+- Every move, restore and deletion is listed under Activity.
 
 ## Finding photos
 
-- **Library** is a timeline by year, month, and day.
-- **Search** matches file name, folder, camera, place, dates, labels, and text in the photo.
-- **Unplugged drives** stay browsable from kept thumbnails.
-- **Viewer.** Arrow keys move, F favorites, Esc closes. Reveal in Finder and Copy to Desktop never move or overwrite.
-- **Events, favorites, albums, On this day, and the map** read the same index.
-- **Vision and places** run on this Mac after a scan. CLIP stays off until you turn it on.
+Search understands file names, folders, cameras, places, dates, what is in the picture, and text in it: `beach`, `tokyo april 2024`, `receipt`. Filters, the map, trips, favorites, albums and On this day use the same index.
 
-On first launch, Lumen imports an existing Photo Cleanup index from `~/Library/Application Support/Photo Cleanup` into `~/Library/Application Support/Lumen` when the Lumen index is empty.
+The map is drawn on this computer. Its optional street view loads tiles from openfreemap.org, and is off until you turn it on.
 
-## Safety
+| Key | |
+| --- | --- |
+| `/` | search |
+| arrows, `Enter` | move, open |
+| `D`, `K` | mark for deletion, keep |
+| `F` | favorite |
+| `X`, `⌘A` | select, select all |
+| `I` | details, in the viewer |
+| `Z`, `⌘Z` | undo the last mark |
+| `Esc` | back |
 
-- Identical means a full hash match, not a quick hash alone.
-- Last copies need a separate approval.
-- Protected folders cannot be marked.
-- Moves and restores never overwrite.
-- Empty asks for confirmation.
+## Code
+
+| | |
+| --- | --- |
+| `crates/lumen-core` | The engine: scanning, comparing, searching, moving |
+| `app/src-tauri` | The window, and the commands the interface can call |
+| `app/src` | The interface (React) |
+| `photocleanup/` | The Python app Lumen replaces, kept for comparison |
+
+The first time it opens, Lumen brings over the index of the Python app if there is one.
 
 ## Tests
 
 ```
 cargo test -p lumen-core
+npm --prefix app test
+npm --prefix app run lint
 python3 -m unittest discover -s tests
 ```
 
+To go through the real window with made-up photos, give it a new folder whose name ends in `-window-test`. It moves files there and puts them back.
+
+```
+npm --prefix app run build
+cargo run -p lumen --example window --features tauri/custom-protocol -- /tmp/lumen-window-test
+```
+
+`cargo run --release -p lumen-core --example speed` times every page on a library of 100,000 made-up entries.
+
+## More
+
+- [Design notes](docs/DESIGN.md)
+- [Signing](docs/SIGNING.md)
 - [Roadmap: iPhone import and local AI](docs/ROADMAP-iphone-and-local-ai.md)
