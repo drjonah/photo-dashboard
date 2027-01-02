@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect } from "react";
 import { num } from "./format";
-import { Page } from "./Page";
+import { Back, Page, Status } from "./Page";
 import { AlbumPage, Albums, OnThisDay, TripPage, Trips } from "./pages/Cards";
 import { Drives } from "./pages/Drives";
+import { Cleanup, Done } from "./pages/Cleanup";
 import { Groups } from "./pages/Groups";
 import { Log } from "./pages/Log";
 import { Later, MonthPage, Rest } from "./pages/Months";
@@ -12,7 +13,7 @@ import { Photos } from "./pages/Photos";
 import { Settings } from "./pages/Settings";
 import { Staging } from "./pages/Staging";
 import { broken, go, pulse, refresh, route, state, undo, useStore, viewing, type Route } from "./store";
-import { Empty, Icon, useKeys, type IconName } from "./ui";
+import { Empty, Icon, Mark, useKeys, type IconName } from "./ui";
 import { Viewer } from "./Viewer";
 
 const loadMap = () => import("./pages/MapPage");
@@ -55,17 +56,19 @@ export default function App() {
 function Current({ r }: { r: Route }) {
   const hide = useStore(state)?.hide_shots;
   switch (r.page) {
-    case "favorites": return <Photos key="favorites" page="favorites" base={{ fav: true }} title="Favorites" empty={<Empty icon="heart" title="No favorites yet">Press F on any photo.</Empty>} />;
+    case "favorites": return <Photos key="favorites" page="favorites" base={{ fav: true }} title={<><Back to="albums" />Favorites</>} empty={<Empty icon="heart" title="No favorites yet">Press F on any photo.</Empty>} />;
     case "albums": return r.id ? <AlbumPage key={r.id} id={r.id} /> : <Albums />;
     case "people": return r.id ? <PersonPage key={r.id} id={r.id} /> : <People />;
-    case "trips": return r.id ? <TripPage key={r.id} id={r.id} /> : <Trips />;
+    case "trips": return r.id ? <TripPage key={r.id} id={r.id} /> : <Trips kind="trip" />;
+    case "outings": return <Trips kind="event" />;
     case "day": return <OnThisDay />;
-    case "map": return <Suspense fallback={<Page title="Map"><div className="map" /></Page>}><MapPage /></Suspense>;
+    case "map": return <Suspense fallback={<Page title="Places"><div className="map" /></Page>}><MapPage /></Suspense>;
+    case "cleanup": return <Cleanup />;
     case "dup": return <Groups key="dup" similar={false} />;
     case "sim": return <Groups key="sim" similar />;
-    case "shot": return <Photos key="shot" page="shot" pile="shot" one title="Screenshots" empty={<Empty icon="screen" title="No screenshots left" />} />;
-    case "live": return <Photos key="live" page="live" pile="live" title="Live photos" lead={<span className="muted">Staging removes the clip. The photo stays.</span>} empty={<Empty icon="live" title="No clips left">A live photo is a photo with a clip of a few seconds.</Empty>} />;
-    case "ideas": return <Photos key="ideas" page="ideas" pile="ideas" one title="Suggested" empty={<Empty icon="idea" title="Nothing to suggest">Lumen suggests photos that look weak or only practical, and learns from what you delete.</Empty>} />;
+    case "shot": return <Photos key="shot" page="shot" pile="shot" one title={<><Back to="cleanup" />Screenshots</>} empty={<Done pile="shot" title="No screenshots left" />} />;
+    case "live": return <Photos key="live" page="live" pile="live" title={<><Back to="cleanup" />Live photos</>} empty={<Done pile="live" title="No clips left" />} />;
+    case "ideas": return <Photos key="ideas" page="ideas" pile="ideas" one title={<><Back to="cleanup" />Suggested</>} empty={<Empty icon="idea" title="Nothing to suggest">Lumen suggests photos that look weak or only practical, and learns from what you delete.</Empty>} />;
     case "rest": return r.id === undefined ? <Rest key="rest" /> : <MonthPage key={r.id} id={r.id} />;
     case "later": return <Later key="later" />;
     case "staging": return <Staging />;
@@ -77,47 +80,42 @@ function Current({ r }: { r: Route }) {
   }
 }
 
-const Mark = ({ size }: { size: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="12" cy="12" r="4.6" fill="var(--accent)" />
-    <g stroke="var(--accent)" strokeWidth="1.7" strokeLinecap="round">
-      {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => <path key={a} d="M12 2.2v2.6" transform={`rotate(${a} 12 12)`} />)}
-    </g>
-  </svg>
-);
+/** The few places to go, and the pages that belong to each. */
+const PLACES: { page: string; icon: IconName; name: string; holds?: string[] }[][] = [
+  [
+    { page: "library", icon: "library", name: "Library" },
+    { page: "people", icon: "person", name: "People" },
+    { page: "map", icon: "map", name: "Places", holds: ["trips", "outings"] },
+    { page: "albums", icon: "album", name: "Albums", holds: ["favorites", "day"] },
+  ],
+  [
+    { page: "cleanup", icon: "broom", name: "Clean up", holds: ["dup", "sim", "shot", "live", "ideas", "rest", "later"] },
+    { page: "staging", icon: "trash", name: "Staging" },
+  ],
+  [{ page: "drives", icon: "drive", name: "Drives", holds: ["log"] }],
+];
 
 function Sidebar({ at }: { at: Route }) {
   const s = useStore(state)!;
   const phone = useStore(pulse)?.phone;
-  const link = (page: string, icon: IconName, name: string, n?: number, loud = false) => (
-    <button className={at.page === page || (page === "drives" && at.page === "log") || (page === "rest" && at.page === "later") ? "on" : ""} aria-current={at.page === page ? "page" : undefined} onClick={() => go(page)}>
-      <Icon name={icon} /><span>{name}</span>{n ? <small className={loud ? "loud" : undefined}>{num(n)}</small> : null}
+  const staged = s.piles.marked.count + s.trash.count;
+  const link = (page: string, icon: IconName, name: string, holds: string[] = [], n = 0) => (
+    <button key={page} className={at.page === page || holds.includes(at.page) ? "on" : ""} aria-current={at.page === page ? "page" : undefined} onClick={() => go(page)}>
+      <Icon name={icon} /><span>{name}</span>{n > 0 && <small>{num(n)}</small>}
     </button>
   );
   return (
     <nav className="side">
-      <div className="brand" data-tauri-drag-region><Mark size={19} /><b data-tauri-drag-region>Lumen</b></div>
-      <div className="links">
-        {link("library", "library", "Library", s.library)}
-        {link("people", "person", "People", s.people)}
-        {link("map", "map", "Map")}
-        {link("trips", "trip", "Trips", s.trips)}
-        {link("day", "calendar", "On this day")}
-        {link("favorites", "heart", "Favorites", s.favorites)}
-        {link("albums", "album", "Albums", s.albums.length)}
-        <h2>Clean up</h2>
-        {link("dup", "copies", "Duplicates", s.piles.dup.count)}
-        {link("sim", "similar", "Similar", s.piles.sim.count)}
-        {link("shot", "screen", "Screenshots", s.piles.shot.count)}
-        {link("live", "live", "Live photos", s.piles.live.count)}
-        {link("ideas", "idea", "Suggested", s.piles.ideas.count)}
-        {link("rest", "rest", "Everything else", s.piles.rest.count)}
-        {link("staging", "trash", "Staging", s.piles.marked.count + s.trash.count, true)}
-        <h2 />
-        {link("drives", "drive", "Drives")}
-        {phone && link("phone", "phone", phone.name, phone.count ?? undefined)}
-      </div>
-      <div className="links foot">{link("settings", "gear", "Settings")}</div>
+      <div className="brand" data-tauri-drag-region><Mark size={18} /><b data-tauri-drag-region>Lumen</b></div>
+      {PLACES.map((group, i) => (
+        <div key={i} className="links">
+          {group.map((p) => link(p.page, p.icon, p.name, p.holds, p.page === "staging" ? staged : 0))}
+          {i === PLACES.length - 1 && phone && link("phone", "phone", phone.name)}
+        </div>
+      ))}
+      <span className="grow" data-tauri-drag-region />
+      <Status />
+      <div className="links">{link("settings", "gear", "Settings")}</div>
     </nav>
   );
 }

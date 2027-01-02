@@ -1,25 +1,18 @@
 import { useEffect, useState } from "react";
 import { api, facePic, fileUrl, pic, type Item } from "./api";
 import { basis, bytes, clock, count, date, num, place, seconds, when, within } from "./format";
-import { act, ADVANCE, AUTOPLAY, decide, favorite, go, lastSeen, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
+import { act, ADVANCE, AUTOPLAY, decide, favorite, go, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
 import { Editable, Icon, IconButton, Menu, MenuItem, useKeys } from "./ui";
+import { shapeOf } from "./flight";
+import { close, Film, Frame } from "./Frame";
 import { PhoneViewer } from "./PhoneViewer";
 import { FIT, ZoomPhoto, type View } from "./Zoom";
 
-export function close() {
-  const v = viewing.get();
-  viewing.set(null);
-  if (v) {
-    lastSeen.set(null);
-    lastSeen.set(v.ids[v.at]);
-  }
-}
-
-export function AlbumMenu({ ids, label, className, align }: { ids: number[]; label: React.ReactNode; className?: string; align?: "left" | "right" }) {
+export function AlbumMenu({ ids, label, className, align, up }: { ids: number[]; label: React.ReactNode; className?: string; align?: "left" | "right"; up?: boolean }) {
   const albums = useStore(state)?.albums ?? [];
   const [name, setName] = useState("");
   return (
-    <Menu label={label} className={className} align={align} title="Add to album">
+    <Menu label={label} className={className} align={align} up={up} title="Add to album">
       {(close) => (
         <>
           <div className="menu-scroll">
@@ -57,7 +50,7 @@ function Open({ ids, at, next, same }: Viewing) {
   const id = ids[at];
   const fresh = useAsk(() => api.item(id), [id]);
   const item = fresh?.id === id ? fresh : undefined;
-  const [info, setInfo] = usePref("info", true);
+  const [info, setInfo] = usePref("info", false);
   const [advance] = usePref(ADVANCE.key, ADVANCE.first);
   const [autoplay] = usePref(AUTOPLAY.key, AUTOPLAY.first);
   const [view, setZoom] = useState<View>(FIT);
@@ -106,11 +99,13 @@ function Open({ ids, at, next, same }: Viewing) {
     }
   });
 
-  const ratio = item?.width && item.height ? item.width / item.height : 4 / 3;
+  const ratio = item?.width && item.height ? item.width / item.height : (shapeOf(id) ?? 4 / 3);
   const clip = item?.kind === "video" ? id : item?.parts.find((p) => p.kind === "video")?.id;
   return (
-    <div className={`viewer${info ? " with-info" : ""}`} role="dialog" aria-label="Photo">
-      <header data-tauri-drag-region>
+    <Frame
+      label="Photo"
+      head={
+        <>
         <IconButton icon="back" label="Back" onClick={close} />
         <div className="viewer-title" data-tauri-drag-region>
           <b>{item ? when(item, true) : ""}</b>
@@ -139,22 +134,22 @@ function Open({ ids, at, next, same }: Viewing) {
           </>
         )}
         <IconButton icon="info" label="Details (I)" on={info} onClick={() => setInfo(!info)} />
-      </header>
-      <div className="stage">
-        {playing && clip ? <Clip id={clip} onEnd={() => item?.live && setPlaying(false)} loop={false} /> : (
-          <ZoomPhoto id={id} ratio={ratio} color={item?.placeholder} view={view} onView={setZoom} />
-        )}
-        {clip && !playing && (
-          <button className={`play${item?.live ? " live" : ""}`} onClick={() => setPlaying(true)} disabled={!item?.original} aria-label="Play">
-            <Icon name={item?.live ? "live" : "play"} size={item?.live ? 18 : 34} fill={!item?.live} />{item?.live ? "Live" : ""}
-          </button>
-        )}
-        {at > 0 && <button className="turn left" aria-label="Previous" onClick={() => move(at - 1)}><Icon name="back" size={26} /></button>}
-        {at + 1 < ids.length && <button className="turn right" aria-label="Next" onClick={() => move(at + 1)}><Icon name="next" size={26} /></button>}
-      </div>
-      {info && <aside>{item && <Details item={item} names={albums} />}</aside>}
-      {ids.length > 1 && <Film ids={ids} at={at} onPick={move} />}
-    </div>
+      </>
+      }
+      details={info && item && <Details item={item} names={albums} />}
+      film={ids.length > 1 && !(playing && clip) && <Film ids={ids} at={at} onPick={move} />}
+    >
+      {playing && clip ? <Clip id={clip} onEnd={() => item?.live && setPlaying(false)} loop={false} /> : (
+        <ZoomPhoto id={id} ratio={ratio} color={item?.placeholder} view={view} onView={setZoom} />
+      )}
+      {clip && !playing && (
+        <button className={`play${item?.live ? " live" : ""}`} onClick={() => setPlaying(true)} disabled={!item?.original} aria-label="Play">
+          <Icon name={item?.live ? "live" : "play"} size={item?.live ? 18 : 34} fill={!item?.live} />{item?.live ? "Live" : ""}
+        </button>
+      )}
+      {at > 0 && <button className="turn left" aria-label="Previous" onClick={() => move(at - 1)}><Icon name="back" size={26} /></button>}
+      {at + 1 < ids.length && <button className="turn right" aria-label="Next" onClick={() => move(at + 1)}><Icon name="next" size={26} /></button>}
+    </Frame>
   );
 }
 
@@ -169,23 +164,6 @@ function Clip({ id, onEnd, loop }: { id: number; onEnd: () => void; loop: boolea
   }, [id]);
   if (bad) return <p className="cant">This video can't be played here. Show it in Finder to open it with another app.</p>;
   return src ? <video className="clip" src={src} controls autoPlay loop={loop} onEnded={onEnd} onError={() => setBad(true)} /> : null;
-}
-
-export function Film({ ids, at, onPick }: { ids: number[]; at: number; onPick: (i: number) => void }) {
-  const W = 50;
-  const from = Math.max(0, at - 24);
-  const cells = ids.slice(from, at + 25);
-  return (
-    <div className="film">
-      <div style={{ transform: `translateX(${-(at * W) - W / 2}px)` }}>
-        {cells.map((id, k) => (
-          <button key={id} tabIndex={-1} className={from + k === at ? "on" : ""} style={{ left: (from + k) * W }} onClick={() => onPick(from + k)} aria-label={`Photo ${from + k + 1}`}>
-            <img src={pic(id)} alt="" draggable={false} onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 const kind = (i: Item) => (i.clip ? "Clip of a live photo" : i.live ? "Live photo" : i.kind === "video" ? "Video" : i.shot ? "Screenshot" : i.name.split(".").pop()!.toUpperCase());

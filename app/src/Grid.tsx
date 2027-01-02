@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ALIKE, CLIP, COPIES, FAV, KEPT, LIVE, MARKED, PROTECTED, VIDEO, pic, type Grid } from "./api";
 import { day, month, num, seconds } from "./format";
+import { HeaderHeight } from "./Page";
 import { ALSO, layOut, lower, type Head } from "./layout";
 import { decide, favorite, lastSeen, look, noun, viewing } from "./store";
 import { Icon, useKeys, useSize } from "./ui";
@@ -20,6 +21,7 @@ const Tile = memo(function Tile({ id, i, x, y, w, h, flags, color, secs, selecte
   const marked = flags & MARKED;
   return (
     <div
+      data-photo={id}
       className={`tile${selected ? " sel" : ""}${picking ? " picking" : ""}${cursor ? " cursor" : ""}${marked ? " marked" : ""}${seen ? " seen" : ""}`}
       style={{ transform: `translate(${x}px, ${y}px)`, width: w, height: h, background: color ? `#${color}` : undefined }}
     >
@@ -43,17 +45,24 @@ const Tile = memo(function Tile({ id, i, x, y, w, h, flags, color, secs, selecte
   );
 });
 
-export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, plain }: {
+export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, plain, under }: {
   grid: Grid; page: string; size: number; byDay: boolean;
   selected: Set<number>; onSelect: (s: Set<number>) => void;
   /** Going through a pile: the viewer moves on after each decision. */
   next?: boolean;
   /** Everything here is marked, so it needn't be shown on each photo. */
   plain?: boolean;
+  /** The header comes right before the grid, so the photos scroll on beneath it. */
+  under?: boolean;
 }) {
-  const [box, { w: full, h: tall }] = useSize<HTMLDivElement>();
+  const header = useContext(HeaderHeight);
+  const pad = under ? header : 0;
+  const [box, { w: full, h: whole }] = useSize<HTMLDivElement>();
   // A long library gets its years down the side, in a margin of their own.
   const long = byDay && grid.ids.length > 80;
+  const tall = whole - pad;
+  // Room to scroll the last photos out from under the actions for the selected ones.
+  const end = selected.size ? 84 : 28;
   const width = Math.max(0, full - 24 - (long ? 60 : 24));
   const plan = useMemo(() => layOut(grid, width, size, byDay), [grid, width, size, byDay]);
   const [top, setTop] = useState(0);
@@ -104,8 +113,8 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
     if (!el || i < 0 || i >= plan.y.length) return;
     const [a, b] = [plan.y[i] - 50, plan.y[i] + plan.h[i] + 12];
     if (a < el.scrollTop) el.scrollTop = a;
-    else if (b > el.scrollTop + el.clientHeight) el.scrollTop = b - el.clientHeight;
-  }, [plan, box]);
+    else if (b > el.scrollTop + el.clientHeight - pad) el.scrollTop = b - el.clientHeight + pad;
+  }, [plan, box, pad]);
 
   // Back from the viewer: show where the last photo is.
   const [seen, setSeen] = useState<number | null>(null);
@@ -220,9 +229,9 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
   const heads = plan.heads.filter((h) => h.y > top - 400 && h.y < top + tall + 400);
 
   return (
-    <div className={`grid-wrap${plain ? " plain" : ""}${long ? " long" : ""}`}>
+    <div className={`grid-wrap${plain ? " plain" : ""}${long ? " long" : ""}`} style={{ marginTop: -pad, "--pad": `${pad}px` } as React.CSSProperties}>
       <div className="grid-scroll" ref={box} onScroll={onScroll} tabIndex={-1}>
-        <div className="grid-in" style={{ height: plan.height + 32, width }}>
+        <div className="grid-in" style={{ height: plan.height + end, width }}>
           {heads.map((h) => (
             <div key={h.from} className="day" style={{ transform: `translate(${h.x}px, ${h.y}px)`, width: h.w }}>
               <button onClick={() => pickDay(h)} title={`Select ${num(h.count)}`}>{h.day === ALSO ? "Also looks like this" : h.day ? day(h.day) : "No date"}</button>
@@ -232,7 +241,7 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
           {tiles}
         </div>
       </div>
-      {long && plan.height > tall && <Scrubber heads={plan.heads} height={plan.height} tall={tall} top={top} onJump={(y) => box.current && (box.current.scrollTop = y)} />}
+      {long && plan.height > tall && <Scrubber heads={plan.heads} height={plan.height + end} tall={tall} top={top} onJump={(y) => box.current && (box.current.scrollTop = y)} />}
     </div>
   );
 }
@@ -272,19 +281,19 @@ function Scrubber({ heads, height, tall, top, onJump }: { heads: Head[]; height:
       onPointerMove={(e) => {
         const s = share(e);
         setAt(s);
-        if (drag) onJump(s * (height - tall + 32));
+        if (drag) onJump(s * (height - tall));
       }}
       onPointerLeave={() => !drag && setAt(null)}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         setDrag(true);
-        onJump(share(e) * (height - tall + 32));
+        onJump(share(e) * (height - tall));
       }}
       onPointerUp={() => (setDrag(false), setAt(null))}
       onPointerCancel={() => (setDrag(false), setAt(null))}
     >
       {years.map((y) => <span key={y.year + y.y} style={{ top: `${(y.y / height) * 100}%` }}>{y.year}</span>)}
-      <i style={{ top: `${Math.min(99.5, (top / Math.max(1, height - tall + 32)) * 100)}%` }} />
+      <i style={{ top: `${Math.min(99.5, (top / Math.max(1, height - tall)) * 100)}%` }} />
       {at !== null && head && <b style={{ top: `${Math.max(2, Math.min(97, at * 100))}%` }}>{head.day === ALSO ? "Also looks like this" : head.day ? month(head.day) : "No date"}</b>}
     </div>
   );

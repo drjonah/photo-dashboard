@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, pic, type Filter, type FolderMatch, type Group, type Member } from "../api";
-import { FilterBar, SearchBox } from "../Filters";
+import { FilterChips, FilterMenu, SearchBox, SortMenu } from "../Filters";
 import { bytes, clock, count, folderName, num, seconds, when } from "../format";
-import { Page } from "../Page";
+import { Back, Page } from "../Page";
 import { act, decide, look, say, state, undo, useAsk, usePref, useStore, useView, viewing } from "../store";
+import { Done } from "./Cleanup";
 import { Empty, Icon, IconButton, Segments, useKeys } from "../ui";
 
 const STEP = 40;
@@ -36,7 +37,7 @@ export function Groups({ similar }: { similar: boolean }) {
       return Object.keys(view.filter).length ? (
         <Empty icon="search" title="Nothing matches"><button className="btn" onClick={() => setView({ filter: {} })}>Clear filters</button></Empty>
       ) : (
-        <Empty icon={similar ? "similar" : "copies"} title={similar ? "No similar photos left" : "No duplicates left"} />
+        <Done pile={page} title={similar ? "No similar photos left" : "No duplicates left"} />
       );
     }
     if (mode === "one") return <OneGroup key={got.groups[0]?.key} group={got.groups[0]} at={one} total={got.total} onAt={setOne} />;
@@ -48,18 +49,20 @@ export function Groups({ similar }: { similar: boolean }) {
   };
   return (
     <Page
-      title={similar ? "Similar" : "Duplicates"}
+      title={<><Back to="cleanup" />{similar ? "Similar" : "Duplicates"}</>}
       sub={folders ? "Folders that are already somewhere else" : got && pile && got.total > 0 && (similar ? count(got.total, "group") : `${count(pile.count, "extra copy", "extra copies")}, ${bytes(pile.bytes)}`)}
       actions={!similar && !folders && safe && safe.ids.length > 0 && (
         <button className="btn primary" title="One of each stays" onClick={() => decide(safe.ids, "delete")}>Stage all {num(safe.ids.length)}</button>
       )}
-      search={!folders && <SearchBox value={view.filter.q ?? ""} placeholder="Search here" onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} />}
+      search={!folders && <SearchBox value={view.filter.q ?? ""} placeholder="Search" onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} />}
       tools={
-        <div className="tools">
+        <>
           <Segments value={mode} options={similar ? [["all", "All"], ["one", "One at a time"]] : [["all", "Photos"], ["one", "One at a time"], ["folders", "Folders"]]} onChange={setMode} />
-          {!folders && <FilterBar pile={page} view={view} onView={setView} />}
-        </div>
+          {!folders && <FilterMenu pile={page} view={view} onView={setView} />}
+          {!folders && <SortMenu sort={view.sort} onSort={(sort) => setView({ sort })} />}
+        </>
       }
+      chips={!folders && <FilterChips view={view} onView={setView} />}
     >
       {body()}
     </Page>
@@ -101,7 +104,7 @@ function Copies({ group, big }: { group: Group; big?: boolean }) {
   const extras = group.items.filter((i) => i.is_extra && !i.protected && i.decision !== "delete");
   return (
     <section className={`copies${big ? " big-group" : ""}`}>
-      <button className="copies-pic" style={box(keep, 1000)} onClick={() => look([keep.id], 0)} aria-label="Open"><img src={pic(keep.id, big ? 2048 : 480)} alt="" /></button>
+      <button data-photo={keep.id} className="copies-pic" style={box(keep, 1000)} onClick={() => look([keep.id], 0)} aria-label="Open"><img src={pic(keep.id, big ? 2048 : 480)} alt="" /></button>
       <div>
         <header>
           <b>{keep.name}</b>
@@ -148,7 +151,7 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
     const kept = i.id === keep.id;
     return (
       <figure key={i.id} className={`${kept ? "kept" : ""}${i.decision === "delete" ? " gone" : ""}`} style={fits ? { flex: `${shape(i)} 1 0`, maxWidth: shape(i) * 300 } : undefined}>
-        <button className="alike-pic" style={box(i, 2000)} onClick={() => look(ids, ids.indexOf(i.id), false, true)} aria-label="Compare up close"><img src={pic(i.id, big ? 2048 : 480)} alt="" /></button>
+        <button data-photo={i.id} className="alike-pic" style={box(i, 2000)} onClick={() => look(ids, ids.indexOf(i.id), false, true)} aria-label="Compare up close"><img src={pic(i.id, big ? 2048 : 480)} alt="" /></button>
         <figcaption>
           <button className="radio" disabled={kept} aria-label={kept ? "Keeping this one" : "Keep this one"} title={kept ? "Keeping this one" : "Keep this one"} onClick={() => act(() => api.keeper(i.id, true))}><Icon name="check" size={12} /></button>
           <span>

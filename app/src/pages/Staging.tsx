@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { api, type Grid, type Held, type Result, type Staged } from "../api";
 import { bytes, count, num } from "../format";
 import { PhotoGrid } from "../Grid";
-import { Page, sum } from "../Page";
+import { Page, Selected, sum } from "../Page";
 import { act, decide, go, pulse, say, state, useAsk, usePref, useStore } from "../store";
 import { Confirm, Empty, Icon, IconButton } from "../ui";
 
@@ -51,43 +51,33 @@ export function Staging() {
       title="Staging"
       sub={whole && whole.ids.length > 0 && (clips ? `${named(whole.ids.length, clips)}, ${bytes(whole.bytes)}` : sum(whole.ids.length, whole.bytes))}
       actions={staged && <DeleteAll staged={staged} busy={busy} onDone={done("deleted", (r) => r.deleted)} />}
-      tools={
-        grid && grid.ids.length > 0 && (
-          <div className={`tools${ids.length ? " picked" : ""}`}>
-            {ids.length ? (
-              <>
-                <IconButton icon="close" label="Clear selection (Esc)" onClick={clear} />
-                <b>{num(ids.length)} selected</b>
-                <span className="grow" />
-                <button className="btn" disabled={busy} onClick={() => takeBack(ids)}><Icon name="undo" size={15} />Take back</button>
-              </>
-            ) : (
-              <>
-                <div className="staged">
-                  <p className="muted">These aren't deleted yet.</p>
-                  {staged && staged.last.count > 0 && (
-                    <p className="warn">
-                      <Icon name="warn" size={15} />{nowhere(staged)}
-                      <button className="link" onClick={() => setLastOnly(!showLast)}>{showLast ? "Show all" : "Show"}</button>
-                    </p>
-                  )}
-                  {clips > 0 && <p className="muted"><Icon name="live" size={15} />{clips === 1 ? "1 is the clip of a live photo. Its photo stays." : `${num(clips)} are clips of live photos. Their photos stay.`}</p>}
-                  {staged && staged.waiting.count > 0 && <p className="muted"><Icon name="drive" size={15} />{num(staged.waiting.count)} wait until {need || "their drive"} is plugged in</p>}
-                </div>
-                <button className="btn" disabled={busy} onClick={() => takeBack(grid.ids)}><Icon name="undo" size={15} />Take {showLast ? "these" : "all"} back</button>
-              </>
-            )}
-          </div>
-        )
-      }
+      chips={grid && grid.ids.length > 0 && (
+        <div className="staged">
+          <p className="muted">These aren't deleted yet.</p>
+          {staged && staged.last.count > 0 && (
+            <p className="warn">
+              <Icon name="warn" size={15} />{nowhere(staged)}
+              <button className="link" onClick={() => setLastOnly(!showLast)}>{showLast ? "Show all" : "Show"}</button>
+            </p>
+          )}
+          {clips > 0 && <p className="muted"><Icon name="live" size={15} />{clips === 1 ? "1 is the clip of a live photo. Its photo stays." : `${num(clips)} are clips of live photos. Their photos stay.`}</p>}
+          {staged && staged.waiting.count > 0 && <p className="muted"><Icon name="drive" size={15} />{num(staged.waiting.count)} wait until {need || "their drive"} is plugged in</p>}
+          <button className="btn" disabled={busy} onClick={() => takeBack(grid.ids)}><Icon name="undo" size={15} />Take {showLast ? "these" : "all"} back</button>
+        </div>
+      )}
+      bar={ids.length > 0 && (
+        <Selected count={ids.length} onClear={clear}>
+          <button className="btn" disabled={busy} onClick={() => takeBack(ids)}><Icon name="undo" size={15} />Take back</button>
+        </Selected>
+      )}
     >
       <LeftAlone held={held} onClose={() => setHeld([])} />
       {!grid ? <div className="fill" /> : grid.ids.length ? (
-        <PhotoGrid plain grid={grid} page="staging" size={size} byDay={false} selected={selected} onSelect={setSelected} />
+        <PhotoGrid plain grid={grid} page="staging" size={size} byDay={false} selected={selected} onSelect={setSelected} under={!held.length} />
       ) : (
         <Empty icon="trash" title="Nothing is staged">
           <p>Photos you stage wait here until you delete them all at once.</p>
-          <button className="btn" onClick={() => go("dup")}>Go through duplicates</button>
+          <button className="btn" onClick={() => go("cleanup")}>Clean up</button>
         </Empty>
       )}
     </Page>

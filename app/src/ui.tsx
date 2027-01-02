@@ -25,7 +25,9 @@ const paths = {
   back: "M12.5 4.5L7 10l5.5 5.5",
   next: "M7.5 4.5L13 10l-5.5 5.5",
   down: "M5.5 8l4.5 4.5L14.5 8",
-  sort: "M4 6h12M4 10h8M4 14h4",
+  filter: "M3.5 6h13M6 10h8M8.5 14h3",
+  broom: "M11.5 9L16.5 3.5M8 8.2l4 3.6M8 8.2L3.5 11.5c1.2 2.6 3 4.3 5.7 5.3L12 11.8M6.3 14l1.6-1.5",
+  sort: "M7 4.5v11M4.2 12.7L7 15.5l2.8-2.8M13 15.5v-11M10.2 7.3L13 4.5l2.8 2.8",
   check: "M4.5 10.5l3.7 3.7 7.3-8",
   info: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 9v4.5M10 6.4v.1",
   undo: "M7.5 4L4 7.5 7.5 11M4 7.5h7.5a4.2 4.2 0 0 1 0 8.5H8",
@@ -62,15 +64,25 @@ export function IconButton({ icon, label, onClick, on, fill, disabled }: { icon:
   );
 }
 
+/** The logo: an aperture, open. */
+export const Mark = ({ size }: { size: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="10.1" fill="none" stroke="var(--accent)" strokeWidth="1.8" />
+    <circle cx="12" cy="12" r="4.6" fill="var(--accent)" />
+  </svg>
+);
+
 // ---- menus ----
 
-/** A button that opens a small panel under itself. Closes on Escape or a click elsewhere. */
-export function Menu({ label, children, className = "chip", on, align = "left", title }: {
+/** A button that opens a small panel next to itself. Closes on Escape or a click elsewhere. */
+export function Menu({ label, children, className = "chip", on, align = "left", up, title }: {
   label: ReactNode;
   children: (close: () => void) => ReactNode;
   className?: string;
   on?: boolean;
   align?: "left" | "right";
+  /** Open above the button, for ones at the bottom of the window. */
+  up?: boolean;
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -96,7 +108,7 @@ export function Menu({ label, children, className = "chip", on, align = "left", 
       <button className={`${className}${on ? " on" : ""}${open ? " open" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} title={title} aria-label={title}>
         {label}
       </button>
-      {open && <div className={`menu ${align}`}>{children(() => setOpen(false))}</div>}
+      {open && <div className={`menu ${align}${up ? " up" : ""}`}>{children(() => setOpen(false))}</div>}
     </div>
   );
 }

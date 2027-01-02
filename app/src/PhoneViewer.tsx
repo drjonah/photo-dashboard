@@ -4,7 +4,9 @@ import { bytes, clock, date, num, seconds, short } from "./format";
 import { CopyMenu, told } from "./pages/Phone";
 import { act, look, pulse, say, useAsk, usePref, useStore, type Viewing } from "./store";
 import { Confirm, Icon, IconButton, useKeys } from "./ui";
-import { close, Film, Spot } from "./Viewer";
+import { shapeOf } from "./flight";
+import { close, Film, Frame } from "./Frame";
+import { Spot } from "./Viewer";
 import { FIT, ZoomPhoto, type View } from "./Zoom";
 
 /** One photo on the phone. Like the library's viewer, without staging: that is for
@@ -16,7 +18,7 @@ export function PhoneViewer({ ids, at }: Viewing) {
   const gone = !!p && p.phone?.stage !== "ready";
   const fresh = useAsk(() => api.phoneItem(id), [id, rev], gone);
   const item = fresh?.id === id ? fresh : undefined;
-  const [info, setInfo] = usePref("info", true);
+  const [info, setInfo] = usePref("info", false);
   const [view, setZoom] = useState<View>(FIT);
   const [clip, setClip] = useState<{ id: number; src: string | null } | null>(null);
   const [shape, setShape] = useState<{ id: number; ratio: number } | null>(null);
@@ -60,10 +62,12 @@ export function PhoneViewer({ ids, at }: Viewing) {
     }
   });
 
-  const ratio = shape?.id === id ? shape.ratio : item?.width && item.height ? item.width / item.height : 4 / 3;
+  const ratio = shape?.id === id ? shape.ratio : item?.width && item.height ? item.width / item.height : (shapeOf(id) ?? 4 / 3);
   return (
-    <div className={`viewer${info ? " with-info" : ""}`} role="dialog" aria-label="Photo on the iPhone">
-      <header data-tauri-drag-region>
+    <Frame
+      label="Photo on the iPhone"
+      head={
+        <>
         <IconButton icon="back" label="Back" onClick={close} />
         <div className="viewer-title" data-tauri-drag-region>
           <b>{item ? (item.taken ? `${short(item.taken)}, ${clock(item.taken)}` : "No date") : ""}</b>
@@ -77,25 +81,25 @@ export function PhoneViewer({ ids, at }: Viewing) {
           </Confirm>
         )}
         <IconButton icon="info" label="Details (I)" on={info} onClick={() => setInfo(!info)} />
-      </header>
-      <div className="stage">
-        {clip?.src ? (
-          <video className="clip" src={clip.src} controls autoPlay onEnded={() => item?.live && setClip(null)} onError={() => (setClip(null), say("This video can't be played here. Copy it to open it with another app", "bad"))} />
-        ) : (
-          <ZoomPhoto id={id} ratio={ratio} view={view} onView={setZoom} />
-        )}
-        {moving && !clip && (
-          <button className={`play${item.live ? " live" : ""}`} onClick={play} aria-label="Play">
-            <Icon name={item.live ? "live" : "play"} size={item.live ? 18 : 34} fill={!item.live} />{item.live ? "Live" : ""}
-          </button>
-        )}
-        {clip && !clip.src && <p className="cant">Getting {bytes(item?.size ?? 0)} from the iPhone</p>}
-        {at > 0 && <button className="turn left" aria-label="Previous" onClick={() => move(at - 1)}><Icon name="back" size={26} /></button>}
-        {at + 1 < ids.length && <button className="turn right" aria-label="Next" onClick={() => move(at + 1)}><Icon name="next" size={26} /></button>}
-      </div>
-      {info && <aside>{item && <Details item={item} />}</aside>}
-      {ids.length > 1 && <Film ids={ids} at={at} onPick={move} />}
-    </div>
+      </>
+      }
+      details={info && item && <Details item={item} />}
+      film={ids.length > 1 && !(clip?.src) && <Film ids={ids} at={at} onPick={move} />}
+    >
+      {clip?.src ? (
+        <video className="clip" src={clip.src} controls autoPlay onEnded={() => item?.live && setClip(null)} onError={() => (setClip(null), say("This video can't be played here. Copy it to open it with another app", "bad"))} />
+      ) : (
+        <ZoomPhoto id={id} ratio={ratio} view={view} onView={setZoom} />
+      )}
+      {moving && !clip && (
+        <button className={`play${item.live ? " live" : ""}`} onClick={play} aria-label="Play">
+          <Icon name={item.live ? "live" : "play"} size={item.live ? 18 : 34} fill={!item.live} />{item.live ? "Live" : ""}
+        </button>
+      )}
+      {clip && !clip.src && <p className="cant">Getting {bytes(item?.size ?? 0)} from the iPhone</p>}
+      {at > 0 && <button className="turn left" aria-label="Previous" onClick={() => move(at - 1)}><Icon name="back" size={26} /></button>}
+      {at + 1 < ids.length && <button className="turn right" aria-label="Next" onClick={() => move(at + 1)}><Icon name="next" size={26} /></button>}
+    </Frame>
   );
 }
 

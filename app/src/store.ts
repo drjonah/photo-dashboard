@@ -1,6 +1,7 @@
 // What the whole window shares: the current page, the library's state, and the last message.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, type Decision, type Filter, type Pulse, type Sort, type State } from "./api";
+import { takeOff } from "./flight";
 import { count, num } from "./format";
 
 function store<T>(value: T) {
@@ -179,7 +180,10 @@ export function useAsk<T>(ask: () => Promise<T>, deps: unknown[], hold = false):
  *  photo to the next, for comparing lookalikes. */
 export type Viewing = { ids: number[]; at: number; next?: boolean; same?: boolean };
 export const viewing = store<Viewing | null>(null);
-export const look = (ids: number[], at: number, next = false, same = false) => viewing.set({ ids, at, next, same });
+export function look(ids: number[], at: number, next = false, same = false) {
+  if (!viewing.get()) takeOff(ids[at]);
+  viewing.set({ ids, at, next, same });
+}
 /** The photo that was on screen when the viewer closed, so the page can show where it is. */
 export const lastSeen = store<number | null>(null);
 
