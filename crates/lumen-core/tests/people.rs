@@ -267,4 +267,69 @@ fn a_large_library_is_put_together_quickly() {
         let n: i64 = fx.e.db.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM people", [], |r| r.get(0))?)).unwrap();
         println!("{n} people in {:?}", t.elapsed());
     }
+    let known = fx.e.db.with(|c| Ok(c.query_row("SELECT MIN(id) FROM people", [], |r| r.get(0))?)).unwrap();
+    people::name(&fx.e.db, known, "Anna").unwrap();
+    let t = std::time::Instant::now();
+    people::possible(&fx.e.db, known).unwrap();
+    println!("guesses in {:?}", t.elapsed());
+}
+
+/// The photos of each guess, with how alike they are.
+fn guesses(fx: &Fx, person: i64) -> Vec<(usize, i64, f64)> {
+    let at = |g: &Value| fx.photos.iter().position(|p| g["photo"] == *p).unwrap();
+    people::possible(&fx.e.db, person).unwrap().iter().map(|g| (at(g), g["count"].as_i64().unwrap(), (g["alike"].as_f64().unwrap() * 10.0).round() / 10.0)).collect()
+}
+
+#[test]
+fn faces_that_could_be_someone_are_offered_until_answered() {
+    // Three clear ones, then one each at 0.4, 0.3 and 0.2 alike, and one at 0.4 in a photo she is in.
+    let fx = library(8, &[(0, 0, 0.0), (1, 0, 0.0), (2, 0, 0.0), (3, 0, 66.4), (4, 0, 72.5), (5, 0, 78.5), (2, 0, 66.4)]);
+    let anna = fx.id(0);
+    assert!(guesses(&fx, anna).is_empty(), "nobody knows who this is yet");
+    people::name(&fx.e.db, anna, "Anna").unwrap();
+    assert_eq!(guesses(&fx, anna), [(3, 1, 0.4), (4, 1, 0.3)]);
+    let face = |p: usize| fx.faces(p)[0]["face"].as_i64().unwrap();
+
+    people::no(&fx.e.db, anna, &[face(4)]).unwrap();
+    assert_eq!(guesses(&fx, anna), [(3, 1, 0.4)]);
+    people::yes(&fx.e.db, anna, face(3)).unwrap();
+    assert!(guesses(&fx, anna).is_empty());
+    assert_eq!((fx.list(), fx.grid(json!({"person": anna}))), (vec![named("Anna", 4)], vec![0, 1, 2, 3]));
+
+    // Nobody can be taken from someone with a name, nor given to someone who is gone.
+    people::name_face(&fx.e.db, face(5), "Ben").unwrap();
+    assert!(people::yes(&fx.e.db, anna, face(5)).is_err());
+    assert!(people::yes(&fx.e.db, 999, face(4)).is_err());
+}
+
+#[test]
+fn faces_that_were_put_together_are_one_guess() {
+    // Three photos of someone who is 0.42 alike, as in the same person years later.
+    let later = |fx: &Fx| {
+        fx.e.db
+            .tx(|c| {
+                let mut v = [0u8; DIM];
+                (v[0], v[9]) = (54, 115);
+                for p in &fx.photos[3..6] {
+                    c.execute("INSERT INTO faces(quick,x,y,w,h,clear,v) SELECT quick, 0, 0, 0.1, 0.1, 0.5, ?2 FROM files WHERE id=?1", rusqlite::params![p, v])?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        people::group(&fx.e.db).unwrap();
+        people::name(&fx.e.db, fx.id(0), "Anna").unwrap();
+        (fx.id(0), fx.faces(4)[0]["face"].as_i64().unwrap())
+    };
+    let fx = library(6, &[(0, 0, 0.0), (1, 0, 0.0), (2, 0, 0.0)]);
+    let (anna, face) = later(&fx);
+    assert_eq!(guesses(&fx, anna).iter().map(|g| g.1).collect::<Vec<_>>(), [3]);
+    people::yes(&fx.e.db, anna, face).unwrap();
+    assert_eq!(fx.list(), [named("Anna", 6)]);
+
+    let fx = library(6, &[(0, 0, 0.0), (1, 0, 0.0), (2, 0, 0.0)]);
+    let (anna, face) = later(&fx);
+    people::no(&fx.e.db, anna, &[face]).unwrap();
+    people::group(&fx.e.db).unwrap();
+    assert!(guesses(&fx, anna).is_empty());
+    assert_eq!(fx.list().len(), 2, "they stay a person of their own");
 }
