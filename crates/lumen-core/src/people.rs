@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS apart(face INTEGER NOT NULL, person INTEGER NOT NULL,
 const SAME: f32 = 0.5;
 /// Alike enough to ask about.
 const MAYBE: f32 = 0.35;
+/// The least alike that is worth a look when someone goes through who else it could be. In the same
+/// pictures, about 1 in 20 of everything above this was right, against 1 in 3 above 0.4.
+const GUESS: f32 = 0.25;
+/// More guesses than anyone goes through at once.
+const GUESSES: usize = 300;
 /// Faces with fewer pixels than this from top to bottom look too much like each other.
 const SMALLEST: f64 = 40.0;
 /// Someone without a name is shown once they are in this many photos.
@@ -396,6 +401,9 @@ fn tidy(c: &Connection) -> Result<()> {
 
 // ---- what the user says ----
 
+/// A face `?1` and those in its bunch.
+const TOGETHER: &str = "SELECT ?1 UNION SELECT f.id FROM faces f JOIN faces g ON g.bunch=f.bunch WHERE g.id=?1";
+
 fn person_of(c: &Connection, face: i64) -> Result<Option<i64>> {
     Ok(c.query_row("SELECT b.person FROM faces f JOIN bunches b ON b.id=f.bunch WHERE f.id=?1", [face], |r| r.get(0)).optional()?)
 }
@@ -443,6 +451,16 @@ pub fn name(db: &Db, person: i64, name: &str) -> Result<i64> {
     Ok(id)
 }
 
+/// Give one face to someone. It wasn't put with them, so it must look different, and it gets a
+/// bunch of its own.
+fn give(c: &Connection, face: i64, person: i64) -> Result<()> {
+    c.execute("INSERT INTO bunches(person, n, mean) VALUES(?1, 0, x'')", [person])?;
+    if c.execute("UPDATE faces SET bunch=?1 WHERE id=?2", [c.last_insert_rowid(), face])? == 0 {
+        return Err(Error::msg("That face isn't in the library any more."));
+    }
+    Ok(())
+}
+
 /// Say who one face is. Everyone it was put together with gets the name too, unless they had one.
 pub fn name_face(db: &Db, face: i64, name: &str) -> Result<i64> {
     let name = clean(name)?;
@@ -472,12 +490,7 @@ pub fn name_face(db: &Db, face: i64, name: &str) -> Result<i64> {
             c.execute("INSERT OR IGNORE INTO apart VALUES(?1,?2)", [face, was])?;
         }
         c.execute("DELETE FROM apart WHERE face=?1 AND person=?2", [face, to])?;
-        // It wasn't put with them, so it must look different. It gets a bunch of its own.
-        c.execute("INSERT INTO bunches(person, n, mean) VALUES(?1, 0, x'')", [to])?;
-        let bunch = c.last_insert_rowid();
-        if c.execute("UPDATE faces SET bunch=?1 WHERE id=?2", [bunch, face])? == 0 {
-            return Err(Error::msg("That face isn't in the library any more."));
-        }
+        give(c, face, to)?;
         tidy(c)?;
         Ok(to)
     })?;
@@ -496,6 +509,40 @@ pub fn not(db: &Db, person: i64, photos: &[i64]) -> Result<()> {
         tidy(c)
     })?;
     group(db)?;
+    db.bump();
+    Ok(())
+}
+
+/// Answer a guess from `possible`: this face is them, and so are the ones it was put with.
+pub fn yes(db: &Db, person: i64, face: i64) -> Result<()> {
+    db.tx(|c| {
+        let settled = decided(c)?.settled;
+        if !settled.contains(&person) {
+            return Err(Error::msg("That person isn't in the list any more."));
+        }
+        if person_of(c, face)?.is_some_and(|p| settled.contains(&p)) {
+            return Err(Error::msg("Someone else has that face by now."));
+        }
+        c.execute(&format!("DELETE FROM apart WHERE person=?2 AND face IN ({TOGETHER})"), [face, person])?;
+        if c.execute("UPDATE bunches SET person=?1 WHERE id=(SELECT bunch FROM faces WHERE id=?2)", [person, face])? == 0 {
+            give(c, face, person)?;
+        }
+        tidy(c)
+    })?;
+    // Others may be close enough to this one.
+    group(db)?;
+    db.bump();
+    Ok(())
+}
+
+/// Answer guesses from `possible`: these aren't them, and neither are the ones they were put with.
+pub fn no(db: &Db, person: i64, faces: &[i64]) -> Result<()> {
+    db.tx(|c| {
+        for face in faces {
+            c.execute(&format!("INSERT OR IGNORE INTO apart SELECT id, ?2 FROM faces WHERE id IN ({TOGETHER})"), [face, &person])?;
+        }
+        Ok(())
+    })?;
     db.bump();
     Ok(())
 }
@@ -560,6 +607,44 @@ pub fn list(db: &Db) -> Result<Vec<Value>> {
                 json!({"id": id, "name": names.get(&id), "count": n, "face": face, "hidden": hidden.contains(&id), "maybe": maybe.map(|m| m.1)})
             })
             .collect())
+    })
+}
+
+/// Faces that could be someone with a name and weren't put with them, the most alike first. Ones
+/// that were put together are one guess.
+pub fn possible(db: &Db, person: i64) -> Result<Vec<Value>> {
+    db.read(|c| {
+        let d = decided(c)?;
+        let all = nodes(c, &d)?;
+        let mine: Vec<&Face> = all.iter().filter(|n| n.person == Some(person)).map(|n| &n.mean).collect();
+        if !d.settled.contains(&person) {
+            return Ok(vec![]);
+        }
+        let mut near: Vec<(f32, &Node)> = all
+            .iter()
+            .filter(|n| !n.apart.contains(&person) && n.person.is_none_or(|p| !d.settled.contains(&p)))
+            .map(|n| (mine.iter().map(|m| alike(m, &n.mean)).fold(-1.0, f32::max), n))
+            .filter(|(a, _)| *a >= GUESS)
+            .collect();
+        near.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // Whoever is in a photo together with them is someone else.
+        let mut stmt = c.prepare(&format!(
+            "SELECT f.id, files.id, COUNT(DISTINCT files.id), MAX(f.clear + min(f.h, 0.4)) FROM faces f JOIN files ON files.quick=f.quick AND {ONE}
+             WHERE (f.id=?1 OR f.bunch=?2) AND NOT EXISTS (
+               SELECT 1 FROM faces g JOIN faces h ON h.quick=g.quick JOIN bunches b ON b.id=h.bunch WHERE (g.id=?1 OR g.bunch=?2) AND b.person=?3)
+             HAVING COUNT(*)>0"
+        ))?;
+        let mut out = Vec::new();
+        for (a, n) in near {
+            let found = stmt.query_row(params![n.face, n.bunch, person], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).optional()?;
+            if let Some((face, photo, count)) = found {
+                out.push(json!({"face": face, "photo": photo, "count": count, "alike": a}));
+            }
+            if out.len() == GUESSES {
+                break;
+            }
+        }
+        Ok(out)
     })
 }
 

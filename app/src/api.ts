@@ -119,6 +119,8 @@ export type Pile = "dup" | "sim" | "shot" | "ideas" | "rest";
 export type Album = { id: number; name: string; count: number; covers: number[] };
 
 /** Someone in the photos. Without a name, `maybe` is who it could be. */
+/** A face that could be someone. `alike` is how alike the faces are, which is not a chance of being right. */
+export type Guess = { face: number; photo: number; count: number; alike: number };
 export type Person = { id: number; name: string | null; count: number; face: number; hidden: boolean; maybe: string | null };
 
 export type State = {
@@ -258,6 +260,9 @@ export const api = {
   namePerson: (id: number, name: string) => call<number>("people_name", { id, name }),
   nameFace: (face: number, name: string) => call<number>("people_name_face", { face, name }),
   notPerson: (id: number, ids: number[]) => call<void>("people_not", { id, ids }),
+  possible: (id: number) => call<Guess[]>("people_possible", { id }),
+  isPerson: (id: number, face: number) => call<void>("people_yes", { id, face }),
+  notFaces: (id: number, faces: number[]) => call<void>("people_no", { id, faces }),
   hidePerson: (id: number, on: boolean) => call<void>("people_hide", { id, on }),
   phoneOpen: () => call<void>("phone_open"),
   phoneGrid: (show: PhoneShow, kind: PhoneKind, sort: Sort) => call<PhoneGrid>("phone_grid", { show, kind, sort }),
