@@ -17,7 +17,7 @@ use crate::recommend::{self, Quality};
 use crate::thumbs::Thumbs;
 use crate::vision;
 
-const WANTED: &str = "state='ok' AND parent IS NULL AND kind IN ('photo','video') AND quick IS NOT NULL";
+pub(crate) const WANTED: &str = "state='ok' AND parent IS NULL AND kind IN ('photo','video') AND quick IS NOT NULL";
 const SEEN: &str = "EXISTS (SELECT 1 FROM vision v WHERE v.file=files.id AND v.quick=files.quick)";
 
 fn pending_sql() -> String {
@@ -43,7 +43,7 @@ pub struct Ctl {
 
 impl Ctl {
     /// Returns false when the work should end now.
-    fn carry_on(&self) -> bool {
+    pub(crate) fn carry_on(&self) -> bool {
         while self.busy.load(Ordering::SeqCst) && !self.paused.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
@@ -117,7 +117,7 @@ fn places_pass(db: &Db) -> Result<bool> {
 }
 
 /// Two at a time, and only with time nothing else wants.
-fn quiet_pool() -> &'static rayon::ThreadPool {
+pub(crate) fn quiet_pool() -> &'static rayon::ThreadPool {
     static P: OnceLock<rayon::ThreadPool> = OnceLock::new();
     P.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
@@ -218,7 +218,7 @@ fn labels_of(json: &str) -> String {
     serde_json::from_str(json).map(|v| vision::labels_text(&v)).unwrap_or_default()
 }
 
-fn roots(db: &Db) -> Result<HashMap<i64, PathBuf>> {
+pub(crate) fn roots(db: &Db) -> Result<HashMap<i64, PathBuf>> {
     let rows: Vec<(i64, String, String)> = db.with(|c| {
         let mut stmt = c.prepare("SELECT id, volume, rel FROM sources")?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;

@@ -149,6 +149,7 @@ impl Db {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::recommend::SCHEMA)?;
+        conn.execute_batch(crate::meaning::SCHEMA)?;
         migrate(&conn)?;
         Ok(Self {
             home,

@@ -733,7 +733,7 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
     }
     if let Some(q) = f.get("q").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
         let today = chrono::Local::now().date_naive();
-        let (extra, extra_args) = crate::search::clause(q, today);
+        let (extra, extra_args) = crate::search::clause(q, today, f["limits"] == true);
         if !extra.is_empty() {
             where_.push(extra);
             for a in extra_args {
@@ -757,10 +757,19 @@ fn sort_sql(sort: &str) -> &'static str {
 /// single photo are read when it is opened.
 pub fn grid(db: &Db, pile: &str, f: &Value, sort: &str) -> Result<Value> {
     let (w, args) = pile_sql(pile, f);
+    lay_out(db, &w, args, sort_sql(sort))
+}
+
+/// The same for chosen photos, in the order given.
+pub fn grid_of(db: &Db, ids: &[i64]) -> Result<Value> {
+    let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    lay_out(db, &format!("id IN ({list})"), vec![], &format!("instr(',{list},', ','||id||',')"))
+}
+
+fn lay_out(db: &Db, w: &str, args: Vec<rusqlite::types::Value>, order: &str) -> Result<Value> {
     db.read(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT id, source, width, height, kind, live, fav, shot, protected, decision, copies, similar IS NOT NULL AND is_extra=0, duration, phash, substr(taken,1,10), city, item_size FROM files WHERE {w} ORDER BY {}",
-            sort_sql(sort)
+            "SELECT id, source, width, height, kind, live, fav, shot, protected, decision, copies, similar IS NOT NULL AND is_extra=0, duration, phash, substr(taken,1,10), city, item_size FROM files WHERE {w} ORDER BY {order}"
         ))?;
         let (mut ids, mut src, mut ratio, mut flags, mut color) = (vec![], vec![], vec![], vec![], vec![]);
         let mut secs = serde_json::Map::new();
