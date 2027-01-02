@@ -114,7 +114,7 @@ export const go = (path: string) => {
 /** Filters stay as they were when coming back to a page. */
 export type View = { filter: Filter; sort: Sort };
 const views = store<Record<string, View>>({});
-export const defaultSort = (page: string): Sort => (["dup", "sim", "shot", "rest"].includes(page) ? "big" : "new");
+export const defaultSort = (page: string): Sort => (["dup", "sim", "shot", "ideas", "rest"].includes(page) ? "big" : "new");
 export function useView(page: string): [View, (v: Partial<View>) => void] {
   const view = useStore(views)[page] ?? { filter: {}, sort: defaultSort(page) };
   return [view, (v) => setView(page, v)];

@@ -72,7 +72,7 @@
       await until(() => !one(".viewer"));
     }
 
-    for (const [page, what] of [["trips", ".card img, main img"], ["day", "main"], ["dup", "main img"], ["sim", "main img"], ["shot", ".tile img"], ["rest", ".tile img"], ["drives", ".drive"], ["log", "main"]]) {
+    for (const [page, what] of [["trips", ".card img, main img"], ["day", "main"], ["dup", "main img"], ["sim", "main img"], ["shot", ".tile img"], ["ideas", "main"], ["rest", ".tile img"], ["drives", ".drive"], ["log", "main"]]) {
       await open(page);
       say(await until(() => (what.endsWith("img") ? painted(what) > 0 : one(what))), `${page} shows`, one("main h1, main header")?.textContent.slice(0, 60));
     }

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 use crate::error::{Error, Result};
+use crate::recommend::Quality;
 
 /// Most of a picture's labels are guesses. Keep the likely ones.
 #[cfg(target_os = "macos")]
@@ -12,6 +13,74 @@ const LABELS: usize = 15;
 pub struct Seen {
     pub labels: Value,
     pub ocr: String,
+    /// Only for photos, and only where the system can score them.
+    pub quality: Option<Quality>,
+}
+
+/// Scoring arrived in macOS 15. Asking for it on an older one would stop the app.
+pub fn can_score() -> bool {
+    #[cfg(target_os = "macos")]
+    return objc2::runtime::AnyClass::get(c"VNCalculateImageAestheticsScoresRequest").is_some();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Only the scores, for photos whose labels and text are already known.
+pub fn score(path: &Path) -> Result<Quality> {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| match crate::decode::mac::photo(path, 2048) {
+        Some(image) => scores(&image),
+        None => {
+            std::fs::File::open(path)?;
+            Ok(Quality::default())
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(Quality::default())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn scores(image: &objc2_core_graphics::CGImage) -> Result<Quality> {
+    use objc2::rc::Retained;
+    use objc2::AllocAnyThread;
+    use objc2_foundation::{NSArray, NSDictionary};
+    use objc2_vision::{VNCalculateImageAestheticsScoresRequest, VNDetectFaceCaptureQualityRequest, VNDetectHumanRectanglesRequest, VNImageRequestHandler};
+
+    unsafe {
+        let handler = VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), image, &NSDictionary::new());
+        let looks = VNCalculateImageAestheticsScoresRequest::new();
+        let faces = VNDetectFaceCaptureQualityRequest::new();
+        let people = VNDetectHumanRectanglesRequest::new();
+        people.setUpperBodyOnly(false);
+        let requests = NSArray::from_retained_slice(&[
+            Retained::into_super(Retained::into_super(looks.clone())),
+            Retained::into_super(Retained::into_super(faces.clone())),
+            Retained::into_super(Retained::into_super(people.clone())),
+        ]);
+        handler.performRequests_error(&requests).map_err(|e| Error::msg(e.to_string()))?;
+        let Some(seen) = looks.results().and_then(|r| r.firstObject()) else {
+            return Err(Error::msg("The picture wasn't scored."));
+        };
+        // People far in the background don't decide which shot is best.
+        let clear: Vec<f64> = faces
+            .results()
+            .iter()
+            .flat_map(|r| r.iter())
+            .filter(|f| f.boundingBox().size.height >= 0.05)
+            .filter_map(|f| Some(f.faceCaptureQuality()?.doubleValue()))
+            .collect();
+        Ok(Quality {
+            score: Some(seen.overallScore() as f64),
+            utility: seen.isUtility(),
+            people: people.results().map_or(0, |r| r.len() as i64),
+            faces: clear.len() as i64,
+            face: (!clear.is_empty()).then(|| clear.iter().sum::<f64>() / clear.len() as f64),
+            sharp: crate::decode::mac::to_rgb(image).as_ref().and_then(crate::recommend::sharpness),
+        })
+    }
 }
 
 /// An error means try again later. A file that can't be opened as a picture is not an error:
@@ -22,7 +91,7 @@ pub fn analyze(path: &Path, kind: &str) -> Result<Seen> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (path, kind, Error::msg(""));
-        Ok(Seen { labels: json!([]), ocr: String::new() })
+        Ok(Seen { labels: json!([]), ocr: String::new(), quality: None })
     }
 }
 
@@ -33,10 +102,11 @@ fn macos(path: &Path, kind: &str) -> Result<Seen> {
     use objc2_foundation::{NSArray, NSDictionary};
     use objc2_vision::{VNClassifyImageRequest, VNImageRequestHandler, VNRecognizeTextRequest};
 
+    let scored = kind == "photo" && can_score();
     let image = if kind == "video" { crate::decode::mac::frame(path, 1280) } else { crate::decode::mac::photo(path, 2048) };
     let Some(image) = image else {
         std::fs::File::open(path)?; // the drive going away is worth another try
-        return Ok(Seen { labels: json!([]), ocr: String::new() });
+        return Ok(Seen { labels: json!([]), ocr: String::new(), quality: scored.then(Quality::default) });
     };
     unsafe {
         let handler = VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), &image, &NSDictionary::new());
@@ -66,6 +136,7 @@ fn macos(path: &Path, kind: &str) -> Result<Seen> {
         Ok(Seen {
             labels: labels.into_iter().map(|(c, n)| json!({"name": n, "confidence": (c * 100.0).round() / 100.0})).collect(),
             ocr: words.join(" "),
+            quality: if scored { Some(scores(&image)?) } else { None },
         })
     }
 }

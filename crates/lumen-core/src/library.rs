@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use crate::db::Db;
 use crate::drives;
 use crate::error::{Error, Result};
+use crate::recommend;
 
 pub const ITEM: &str = "state='ok' AND parent IS NULL AND kind!='sidecar'";
 /// One of each photo: what the library shows, so that backups don't fill it with repeats.
@@ -34,6 +35,8 @@ pub fn pile_pred(pile: &str) -> Option<String> {
         "sim" => format!("is_extra=0 AND {alike}"),
         "shot" => "is_extra=0 AND shot=1".into(),
         "rest" => format!("is_extra=0 AND shot=0 AND NOT ({alike})"),
+        // What is suggested is a part of "rest", not a pile beside it.
+        "ideas" => format!("is_extra=0 AND shot=0 AND {} AND NOT ({alike})", crate::recommend::ideas_sql()),
         _ => return None,
     })
 }
@@ -536,12 +539,17 @@ pub fn similar_group(db: &Db, gid: i64) -> Result<Value> {
         let chosen: Option<i64> = c
             .query_row("SELECT file FROM similar_keepers WHERE grp=?1", [gid], |r| r.get(0))
             .optional()?;
+        let quality = recommend::for_rows(c, &rows)?;
+        let shots = recommend::Shots::compare(&rows, &quality);
+        let small = recommend::small(&rows);
         let rank = |m: &FileRow| {
             let px = m.width.unwrap_or(0) * m.height.unwrap_or(0);
             (
                 m.decision.as_deref() == Some("delete"),
                 m.id != chosen.unwrap_or(-1),
                 m.fav == 0,
+                small.contains(&m.id),
+                shots.as_ref().is_some_and(|s| !s.good(m.id)),
                 -px,
                 m.live == 0,
                 m.edited != 0,
@@ -552,12 +560,14 @@ pub fn similar_group(db: &Db, gid: i64) -> Result<Value> {
             )
         };
         let keep = rows.iter().min_by_key(|m| rank(m)).unwrap();
+        let why = recommend::reasons(&rows, keep, chosen, &quality, shots.as_ref());
         let mut items: Vec<Value> = rows
             .iter()
             .map(|r| {
                 let mut o = public(r);
                 o["keeper"] = json!(keep.id);
                 o["is_extra"] = json!(if r.id != keep.id { 1 } else { 0 });
+                o["reason"] = json!(why.get(&r.id));
                 o["safe_extra"] = json!(0);
                 o
             })
@@ -575,7 +585,7 @@ pub fn mark_similar_others(db: &Db, key: &str) -> Result<i64> {
     let Some(keep) = keep else { return Ok(0) };
     let others: Vec<i64> = items
         .iter()
-        .filter(|i| i["decision"].is_null() && i["protected"].as_i64() == Some(0))
+        .filter(|i| i["decision"].is_null() && i["protected"].as_i64() == Some(0) && i["fav"] != true)
         .filter_map(|i| i["id"].as_i64())
         .filter(|id| *id != keep)
         .collect();
@@ -608,7 +618,7 @@ fn by_ids(c: &Connection, ids: &[i64]) -> Result<Vec<FileRow>> {
 pub fn counts(db: &Db) -> Result<Value> {
     db.read(|c| {
         let mut out = serde_json::Map::new();
-        for p in ["dup", "sim", "shot", "rest"] {
+        for p in ["dup", "sim", "shot", "rest", "ideas"] {
             let pred = pile_pred(p).unwrap();
             let sql = format!("SELECT COUNT(*), COALESCE(SUM(item_size),0) FROM files WHERE {OPEN} AND {pred}");
             let (n, b): (i64, i64) = c.query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -723,7 +733,7 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
     }
     if let Some(q) = f.get("q").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
         let today = chrono::Local::now().date_naive();
-        let (extra, extra_args) = crate::search::clause(q, today);
+        let (extra, extra_args) = crate::search::clause(q, today, f["limits"] == true);
         if !extra.is_empty() {
             where_.push(extra);
             for a in extra_args {
@@ -746,10 +756,19 @@ fn sort_sql(sort: &str) -> &'static str {
 /// single photo are read when it is opened.
 pub fn grid(db: &Db, pile: &str, f: &Value, sort: &str) -> Result<Value> {
     let (w, args) = pile_sql(pile, f);
+    lay_out(db, &w, args, sort_sql(sort))
+}
+
+/// The same for chosen photos, in the order given.
+pub fn grid_of(db: &Db, ids: &[i64]) -> Result<Value> {
+    let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    lay_out(db, &format!("id IN ({list})"), vec![], &format!("instr(',{list},', ','||id||',')"))
+}
+
+fn lay_out(db: &Db, w: &str, args: Vec<rusqlite::types::Value>, order: &str) -> Result<Value> {
     db.read(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT id, source, width, height, kind, live, fav, shot, protected, decision, copies, similar IS NOT NULL AND is_extra=0, duration, phash, substr(taken,1,10), city, item_size FROM files WHERE {w} ORDER BY {}",
-            sort_sql(sort)
+            "SELECT id, source, width, height, kind, live, fav, shot, protected, decision, copies, similar IS NOT NULL AND is_extra=0, duration, phash, substr(taken,1,10), city, item_size FROM files WHERE {w} ORDER BY {order}"
         ))?;
         let (mut ids, mut src, mut ratio, mut flags, mut color) = (vec![], vec![], vec![], vec![], vec![]);
         let mut secs = serde_json::Map::new();

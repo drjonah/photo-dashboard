@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Grid } from "../src/api.ts";
-import { GAP, layOut, lower } from "../src/layout.ts";
+import { ALSO, GAP, layOut, lower, withAlso } from "../src/layout.ts";
 
 const grid = (days: number[][]): Grid => {
   const ratio = days.flat();
@@ -40,4 +40,14 @@ test("nothing overlaps or leaves the page, whatever the days are", () => {
 
 test("finding a row", () => {
   assert.deepEqual([0, 1, 2, 5, 9].map((v) => lower([1, 2, 2, 5], v)), [0, 0, 1, 3, 4]);
+});
+
+test("photos that only look like the words come last, under a heading of their own", () => {
+  const fill = (g: Grid): Grid => ({ ...g, src: [], flags: [], color: [], secs: {}, bytes: 5 });
+  const more = { ...fill(grid([[100, 75]])), ids: [8, 9] };
+  const g = withAlso(fill(grid([[133], [178, 56]])), more);
+  assert.deepEqual(g.ids, [1, 2, 3, 8, 9]);
+  const p = layOut(g, 300, 190, true);
+  const last = p.heads.at(-1)!;
+  assert.deepEqual([last.day, last.from, last.count, g.bytes], [ALSO, 3, 2, 10]);
 });

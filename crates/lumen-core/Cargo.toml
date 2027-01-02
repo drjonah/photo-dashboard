@@ -19,6 +19,8 @@ unicode-normalization = { workspace = true }
 flate2 = { workspace = true }
 parking_lot = { workspace = true }
 memchr = "2"
+half = "2"
+libm = "0.2"
 image = { workspace = true }
 libc = { workspace = true }
 
@@ -31,6 +33,9 @@ objc2-image-io = "0.3"
 objc2-vision = "0.3"
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetImageGenerator", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
 objc2-core-media = "0.3"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+matrixmultiply = "0.3"
 
 [dev-dependencies]
 tempfile = { workspace = true }

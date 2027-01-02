@@ -55,6 +55,12 @@ async fn grid(app: State<'_, Opened>, pile: String, filter: Option<Value>, sort:
     go(app, move |e| library::grid(&e.db, &pile, &or_empty(filter), &sort)).await
 }
 
+/// What looks like the words in the filter, and isn't in the grid for them already. Best first.
+#[tauri::command]
+async fn looks_like(app: State<'_, Opened>, pile: String, filter: Option<Value>) -> Answer {
+    go(app, move |e| e.looks_like(&pile, &or_empty(filter))).await
+}
+
 #[tauri::command]
 async fn facets(app: State<'_, Opened>, pile: String, filter: Option<Value>) -> Answer {
     go(app, move |e| library::facets(&e.db, &pile, &or_empty(filter))).await
@@ -273,6 +279,11 @@ async fn index_pause(app: State<'_, Opened>, on: bool) -> Answer {
     go(app, move |e| Ok(json!(e.pause_index(on)?))).await
 }
 
+#[tauri::command]
+async fn use_meaning(app: State<'_, Opened>, on: bool) -> Answer {
+    go(app, move |e| Ok(json!(e.use_meaning(on)?))).await
+}
+
 // ---- favorites and albums ----
 
 #[tauri::command]
@@ -350,10 +361,10 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            pulse, state, grid, facets, item, groups, folders, folder_detail, points, extent, review, trash, log, trips, original,
+            pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, review, trash, log, trips, original,
             decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, move_marked, restore, empty_trash, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
-            index_pause, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove
+            index_pause, use_meaning, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove
         ])
 }
 

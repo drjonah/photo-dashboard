@@ -148,6 +148,9 @@ impl Db {
         let conn = Connection::open(home.join("library.db"))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::recommend::SCHEMA)?;
+        conn.execute_batch(crate::meaning::SCHEMA)?;
+        conn.execute_batch(crate::taste::SCHEMA)?;
         migrate(&conn)?;
         Ok(Self {
             home,
