@@ -375,6 +375,21 @@ async fn people_not(app: State<'_, Opened>, id: i64, ids: Vec<i64>) -> Answer {
 }
 
 #[tauri::command]
+async fn people_possible(app: State<'_, Opened>, id: i64) -> Answer {
+    go(app, move |e| Ok(json!(people::possible(&e.db, id)?))).await
+}
+
+#[tauri::command]
+async fn people_yes(app: State<'_, Opened>, id: i64, face: i64) -> Answer {
+    go(app, move |e| Ok(json!(people::yes(&e.db, id, face)?))).await
+}
+
+#[tauri::command]
+async fn people_no(app: State<'_, Opened>, id: i64, faces: Vec<i64>) -> Answer {
+    go(app, move |e| Ok(json!(people::no(&e.db, id, &faces)?))).await
+}
+
+#[tauri::command]
 async fn people_hide(app: State<'_, Opened>, id: i64, on: bool) -> Answer {
     go(app, move |e| Ok(json!(people::hide(&e.db, id, on)?))).await
 }
@@ -431,7 +446,7 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, restore, delete_staged, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
             index_pause, use_meaning, settings, change_settings, clear_previews, reveal_home, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,
-            use_people, people_list, people_name, people_name_face, people_not, people_hide,
+            use_people, people_list, people_name, people_name_face, people_not, people_possible, people_yes, people_no, people_hide,
             phone::phone_open, phone::phone_grid, phone::phone_item, phone::phone_clip, phone::phone_copy, phone::phone_delete
         ])
 }
