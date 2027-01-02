@@ -5,6 +5,7 @@ import { AlbumPage, Albums, OnThisDay, TripPage, Trips } from "./pages/Cards";
 import { Drives } from "./pages/Drives";
 import { Groups } from "./pages/Groups";
 import { Log } from "./pages/Log";
+import { People, PersonPage } from "./pages/People";
 import { Photos } from "./pages/Photos";
 import { Trash } from "./pages/Trash";
 import { broken, go, refresh, route, state, undo, useStore, viewing, type Route } from "./store";
@@ -51,6 +52,7 @@ function Current({ r }: { r: Route }) {
   switch (r.page) {
     case "favorites": return <Photos key="favorites" page="favorites" base={{ fav: true }} title="Favorites" empty={<Empty icon="heart" title="No favorites yet">Press F on any photo.</Empty>} />;
     case "albums": return r.id ? <AlbumPage key={r.id} id={r.id} /> : <Albums />;
+    case "people": return r.id ? <PersonPage key={r.id} id={r.id} /> : <People />;
     case "trips": return r.id ? <TripPage key={r.id} id={r.id} /> : <Trips />;
     case "day": return <OnThisDay />;
     case "map": return <Suspense fallback={<Page title="Map"><div className="map" /></Page>}><MapPage /></Suspense>;
@@ -87,6 +89,7 @@ function Sidebar({ at }: { at: Route }) {
       <div className="brand" data-tauri-drag-region><Mark size={19} /><b data-tauri-drag-region>Lumen</b></div>
       <div className="links">
         {link("library", "library", "Library", s.library)}
+        {link("people", "person", "People", s.people)}
         {link("map", "map", "Map")}
         {link("trips", "trip", "Trips", s.trips)}
         {link("day", "calendar", "On this day")}

@@ -1,0 +1,7 @@
+Pictures of four people who do not exist, for the sample library and the tests.
+
+From Synthetic Identity Faces by willalexm, licensed under Creative Commons Attribution 4.0:
+https://huggingface.co/datasets/willalexm/synthetic-identity-faces
+https://creativecommons.org/licenses/by/4.0/
+
+Made smaller, and given names and dates.

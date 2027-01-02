@@ -17,6 +17,7 @@ use crate::error::Result;
 use crate::indexer::{quiet_pool, roots, Ctl, WANTED};
 use crate::library;
 use crate::model::Model;
+use crate::people;
 use crate::search;
 use crate::thumbs::Thumbs;
 
@@ -53,16 +54,16 @@ pub fn pending(db: &Db, model: &Model) -> Result<i64> {
 }
 
 /// Whole numbers from -127 to 127. An eighth of the room, and the same photos are found.
-pub(crate) fn pack(v: &Vector) -> Vec<u8> {
+pub(crate) fn pack(v: &[f32]) -> Vec<u8> {
     let top = v.iter().fold(1e-12f32, |m, x| m.max(x.abs()));
     v.iter().map(|x| (x / top * 127.0).round() as i8 as u8).collect()
 }
 
 /// The list again, at length one.
-pub(crate) fn unpack(packed: &[u8]) -> Option<Vector> {
-    let v: Vector = std::array::from_fn(|i| packed.get(i).map_or(0.0, |p| *p as i8 as f32));
+pub(crate) fn unpack<const N: usize>(packed: &[u8]) -> Option<[f32; N]> {
+    let v: [f32; N] = std::array::from_fn(|i| packed.get(i).map_or(0.0, |p| *p as i8 as f32));
     let long = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    (packed.len() == DIM && long > 0.0).then(|| v.map(|x| x / long))
+    (packed.len() == N && long > 0.0).then(|| v.map(|x| x / long))
 }
 
 /// How close two lists are, from -1 to 1 when `q` has length one.
@@ -192,7 +193,7 @@ impl Finder {
     /// Dates and other limits in the words, and the pile and its filters, still count.
     pub fn grid(&self, db: &Db, model: &Model, pile: &str, f: &Value) -> Result<Value> {
         let q = f["q"].as_str().unwrap_or("");
-        let phrase = search::parse(q, chrono::Local::now().date_naive()).phrase();
+        let phrase = search::parse(q, chrono::Local::now().date_naive()).phrase(&people::names(db)?);
         if !model.ready() || phrase.is_empty() {
             return library::grid_of(db, &[]);
         }

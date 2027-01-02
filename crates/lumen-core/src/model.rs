@@ -1,4 +1,4 @@
-//! Getting the search model onto this computer, once the person asks for it.
+//! Getting a model onto this computer, once the person asks for it.
 //!
 //! Nothing about the library is sent. The files are fixed to one version and checked before use.
 
@@ -13,20 +13,53 @@ use std::time::Duration;
 use crate::error::{Error, Result};
 use crate::{clip, drives, hash};
 
-const FROM: &str = "https://huggingface.co/laion/CLIP-ViT-B-32-DataComp.XL-s13B-b90K/resolve/f0e2ffa09cbadab3db6a261ec1ec56407ce42912";
-const WEIGHTS: &str = "model.safetensors";
-const MERGES: &str = "merges.txt";
-
 struct Part {
     name: &'static str,
     size: u64,
     sha: &'static str,
 }
 
-const PARTS: [Part; 2] = [
-    Part { name: MERGES, size: 524_657, sha: "f526393189112391ce6f9795d4695f704121ce452c3aad1f5335cc41337eba85" },
-    Part { name: "open_clip_model.safetensors", size: 605_143_284, sha: "3c00043509d2e3f35ec62bd85a643a393883dcda624d8208d034cc390c708297" },
-];
+/// What a model is made of. The last part holds the weights.
+pub struct Kind {
+    /// What it is called in messages.
+    name: &'static str,
+    folder: &'static str,
+    from: &'static str,
+    parts: &'static [Part],
+    /// Keep a copy of the weights with half the digits instead.
+    halve: bool,
+    /// What the weights are called once they are whole.
+    weights: &'static str,
+}
+
+const MERGES: &str = "merges.txt";
+
+/// Finds photos by what they look like.
+pub const SEARCH: Kind = Kind {
+    name: "search model",
+    folder: "model",
+    from: "https://huggingface.co/laion/CLIP-ViT-B-32-DataComp.XL-s13B-b90K/resolve/f0e2ffa09cbadab3db6a261ec1ec56407ce42912",
+    parts: &[
+        Part { name: MERGES, size: 524_657, sha: "f526393189112391ce6f9795d4695f704121ce452c3aad1f5335cc41337eba85" },
+        Part { name: "open_clip_model.safetensors", size: 605_143_284, sha: "3c00043509d2e3f35ec62bd85a643a393883dcda624d8208d034cc390c708297" },
+    ],
+    halve: true,
+    weights: "model.safetensors",
+};
+
+/// Tells faces apart.
+pub const FACES: Kind = Kind {
+    name: "face model",
+    folder: "faces",
+    from: "https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524",
+    parts: &[Part {
+        name: "face_recognition_sface_2021dec.onnx",
+        size: 38_696_353,
+        sha: "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+    }],
+    halve: false,
+    weights: "sface.onnx",
+};
 
 #[derive(Default)]
 struct State {
@@ -36,17 +69,18 @@ struct State {
 }
 
 pub struct Model {
+    kind: Kind,
     dir: PathBuf,
     state: Mutex<State>,
 }
 
 impl Model {
-    pub fn new(home: &Path, wanted: bool) -> Self {
-        Self { dir: home.join("model"), state: Mutex::new(State { wanted, ..Default::default() }) }
+    pub fn new(home: &Path, kind: Kind, wanted: bool) -> Self {
+        Self { dir: home.join(kind.folder), kind, state: Mutex::new(State { wanted, ..Default::default() }) }
     }
 
     pub fn weights(&self) -> PathBuf {
-        self.dir.join(WEIGHTS)
+        self.dir.join(self.kind.weights)
     }
 
     pub fn merges(&self) -> PathBuf {
@@ -61,13 +95,13 @@ impl Model {
     pub fn status(&self) -> Value {
         let s = self.state.lock();
         let here = self.weights().is_file();
-        let got: u64 = if here { 0 } else { PARTS.iter().map(|p| size(&self.partial(p))).sum() };
+        let got: u64 = if here { 0 } else { self.kind.parts.iter().map(|p| size(&self.partial(p))).sum() };
         json!({
             "on": s.wanted,
             "ready": s.wanted && here,
             "working": s.working,
             "got": got,
-            "size": PARTS.iter().map(|p| p.size).sum::<u64>(),
+            "size": self.kind.parts.iter().map(|p| p.size).sum::<u64>(),
             "error": s.error,
         })
     }
@@ -85,8 +119,8 @@ impl Model {
         let me = self.clone();
         std::thread::spawn(move || {
             let end = loop {
-                let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| me.fetch(FROM, &PARTS)))
-                    .unwrap_or_else(|_| Err(Error::msg("Something went wrong while getting the search model.")));
+                let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| me.fetch(me.kind.from, me.kind.parts)))
+                    .unwrap_or_else(|_| Err(Error::msg(format!("Something went wrong while getting the {}.", me.kind.name))));
                 let mut s = me.state.lock();
                 // Turned off, and maybe on again, while it was working.
                 if s.wanted && matches!(got, Ok(false)) {
@@ -121,11 +155,11 @@ impl Model {
     }
 
     /// False when it was turned off on the way.
-    fn fetch(&self, from: &str, parts: &[Part; 2]) -> Result<bool> {
+    fn fetch(&self, from: &str, parts: &[Part]) -> Result<bool> {
+        let Some((weights, others)) = parts.split_last() else { return Ok(true) };
         std::fs::create_dir_all(&self.dir)?;
-        let [merges, weights] = parts;
-        // The download, and then a copy half its size beside it.
-        let need = weights.size * 3 / 2 + 200_000_000;
+        // The download, and maybe a copy half its size beside it.
+        let need = weights.size + if self.kind.halve { weights.size / 2 } else { 0 } + 200_000_000;
         let free = drives::usage(&self.dir).map_or(u64::MAX, |(total, used)| total - used);
         if free + size(&self.partial(weights)) < need {
             return Err(Error::msg(format!("Free up {:.1} GB on this computer first.", need as f64 / 1e9)));
@@ -135,11 +169,18 @@ impl Model {
                 return Ok(false);
             }
         }
-        std::fs::rename(self.partial(merges), self.merges())?;
-        let small = self.dir.join("half.part");
-        clip::halve(&self.partial(weights), &small)?;
-        std::fs::rename(small, self.weights())?;
-        std::fs::remove_file(self.partial(weights))?;
+        for p in others {
+            std::fs::rename(self.partial(p), self.dir.join(p.name))?;
+        }
+        let whole = self.partial(weights);
+        if self.kind.halve {
+            let small = self.dir.join("half.part");
+            clip::halve(&whole, &small)?;
+            std::fs::rename(small, self.weights())?;
+            std::fs::remove_file(whole)?;
+        } else {
+            std::fs::rename(whole, self.weights())?;
+        }
         Ok(true)
     }
 
@@ -157,11 +198,14 @@ impl Model {
             }
         }
         if size(&to) < p.size {
-            return Err(Error::msg("The search model could not be downloaded. Check the internet connection. It will go on where it stopped."));
+            return Err(Error::msg(format!(
+                "The {} could not be downloaded. Check the internet connection. It will go on where it stopped.",
+                self.kind.name
+            )));
         }
         if size(&to) != p.size || hash::full_hash(&to)? != p.sha {
             std::fs::remove_file(&to)?;
-            return Err(Error::msg("The search model arrived damaged. Try again."));
+            return Err(Error::msg(format!("The {} arrived damaged. Try again.", self.kind.name)));
         }
         Ok(true)
     }
@@ -186,7 +230,7 @@ impl Model {
         let _ = curl.kill();
         curl.wait()?;
         // A full disk is worth telling apart from a lost connection.
-        saving.join().map_err(|_| Error::msg("The search model could not be saved."))??;
+        saving.join().map_err(|_| Error::msg(format!("The {} could not be saved.", self.kind.name)))??;
         Ok(wanted)
     }
 
@@ -226,7 +270,7 @@ mod tests {
     fn a_download_goes_on_where_it_stopped_and_leaves_only_what_is_used() {
         let tmp = tempfile::tempdir().unwrap();
         let (from, parts) = served(&tmp.path().join("served"));
-        let m = Model::new(tmp.path(), true);
+        let m = Model::new(tmp.path(), SEARCH, true);
         std::fs::create_dir_all(&m.dir).unwrap();
         let whole = std::fs::read(tmp.path().join("served/big")).unwrap();
         std::fs::write(m.partial(&parts[1]), &whole[..20]).unwrap();
@@ -235,16 +279,26 @@ mod tests {
         assert!(m.ready());
         let mut left: Vec<_> = std::fs::read_dir(&m.dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         left.sort();
-        assert_eq!(left, [MERGES, WEIGHTS]);
+        assert_eq!(left, [MERGES, SEARCH.weights]);
         m.remove();
         assert!(!m.ready() && !m.dir.exists());
+    }
+
+    #[test]
+    fn a_model_that_is_used_as_it_comes_is_only_renamed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (from, [_, big]) = served(&tmp.path().join("served"));
+        let m = Model::new(tmp.path(), FACES, true);
+        assert!(m.fetch(&from, &[big]).unwrap() && m.ready());
+        assert_eq!(std::fs::read(m.weights()).unwrap(), std::fs::read(tmp.path().join("served/big")).unwrap());
+        assert_eq!(std::fs::read_dir(&m.dir).unwrap().count(), 1);
     }
 
     #[test]
     fn a_damaged_download_is_never_used() {
         let tmp = tempfile::tempdir().unwrap();
         let (from, parts) = served(&tmp.path().join("served"));
-        let m = Model::new(tmp.path(), true);
+        let m = Model::new(tmp.path(), SEARCH, true);
         std::fs::create_dir_all(&m.dir).unwrap();
         std::fs::write(m.partial(&parts[1]), vec![7; parts[1].size as usize]).unwrap();
         assert!(m.fetch(&from, &parts).is_err());
@@ -256,7 +310,7 @@ mod tests {
     fn turning_it_off_stops_the_download() {
         let tmp = tempfile::tempdir().unwrap();
         let (_, parts) = served(&tmp.path().join("served"));
-        let m = Model::new(tmp.path(), false);
+        let m = Model::new(tmp.path(), SEARCH, false);
         // A pipe nobody writes to never ends.
         let pipe = tmp.path().join("slow").join(MERGES);
         std::fs::create_dir_all(pipe.parent().unwrap()).unwrap();

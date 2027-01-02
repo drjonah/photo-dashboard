@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 // ---- icons, drawn on a 20 x 20 grid ----
 
@@ -7,6 +7,7 @@ const paths = {
   heart: "M10 16.2S3.2 12.3 3.2 7.7A3.6 3.6 0 0 1 10 6a3.6 3.6 0 0 1 6.8 1.7c0 4.6-6.8 8.5-6.8 8.5z",
   album: "M3.5 6.5h13v10h-13zM5.5 4h9",
   trip: "M10 17.2s5.2-5 5.2-9a5.2 5.2 0 0 0-10.4 0c0 4 5.2 9 5.2 9zM10 10.1a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8z",
+  person: "M10 9.4a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM3.8 16.8c.3-3.3 2.9-5.2 6.2-5.2s5.9 1.9 6.2 5.2",
   calendar: "M3.5 5h13v11.5h-13zM3.5 8.7h13M7 3v3.4M13 3v3.4",
   map: "M3 5.2l4.7-1.7 4.6 1.7L17 3.5v11.3l-4.7 1.7-4.6-1.7L3 16.5zM7.7 3.5v11.3M12.3 5.2v11.3",
   copies: "M7 7h9.5v9.5H7zM13 7V3.5H3.5V13H7",
@@ -164,13 +165,15 @@ export function Confirm({ children, ask, yes, onYes, className = "btn", disabled
   );
 }
 
-/** Text that becomes a field when clicked. */
-export function Editable({ value, onSave, label }: { value: string; onSave: (v: string) => void; label: string }) {
+/** Text that becomes a field when clicked. `hint` stands in while there is no text yet, and `known`
+ *  is offered while typing. */
+export function Editable({ value, onSave, label, hint, known }: { value: string; onSave: (v: string) => void; label: string; hint?: string; known?: string[] }) {
+  const list = useId();
   const [draft, setDraft] = useState<string | null>(null);
   if (draft === null) {
     return (
-      <button className="editable" title={label} onClick={() => setDraft(value)}>
-        {value}
+      <button className={`editable${value ? "" : " hint"}`} title={label} onClick={() => setDraft(value)}>
+        {value || hint}
       </button>
     );
   }
@@ -179,21 +182,25 @@ export function Editable({ value, onSave, label }: { value: string; onSave: (v: 
     setDraft(null);
   };
   return (
-    <input
-      className="editable"
-      aria-label={label}
-      autoFocus
-      value={draft}
-      maxLength={60}
-      onFocus={(e) => e.target.select()}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={save}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") save();
-        if (e.key === "Escape") setDraft(null);
-      }}
-    />
+    <>
+      <input
+        className="editable"
+        list={known?.length ? list : undefined}
+        aria-label={label}
+        autoFocus
+        value={draft}
+        maxLength={60}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") save();
+          if (e.key === "Escape") setDraft(null);
+        }}
+      />
+      {known && known.length > 0 && <datalist id={list}>{known.map((k) => <option key={k} value={k} />)}</datalist>}
+    </>
   );
 }
 

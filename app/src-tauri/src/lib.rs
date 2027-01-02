@@ -2,7 +2,7 @@
 //! while a drive is slow to answer.
 
 use lumen_core::engine::Engine;
-use lumen_core::{albums, browse, default_home, events, export, library, mover, sample};
+use lumen_core::{albums, browse, default_home, events, export, library, mover, people, sample};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -321,14 +321,51 @@ async fn albums_remove(app: State<'_, Opened>, id: i64, ids: Vec<i64>) -> Answer
     go(app, move |e| albums::remove_from_album(&e.db, id, &ids)).await
 }
 
+// ---- people ----
+
+#[tauri::command]
+async fn use_people(app: State<'_, Opened>, on: bool) -> Answer {
+    go(app, move |e| Ok(json!(e.use_people(on)?))).await
+}
+
+#[tauri::command]
+async fn people_list(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(people::list(&e.db)?))).await
+}
+
+#[tauri::command]
+async fn people_name(app: State<'_, Opened>, id: i64, name: String) -> Answer {
+    go(app, move |e| Ok(json!(people::name(&e.db, id, &name)?))).await
+}
+
+#[tauri::command]
+async fn people_name_face(app: State<'_, Opened>, face: i64, name: String) -> Answer {
+    go(app, move |e| Ok(json!(people::name_face(&e.db, face, &name)?))).await
+}
+
+#[tauri::command]
+async fn people_not(app: State<'_, Opened>, id: i64, ids: Vec<i64>) -> Answer {
+    go(app, move |e| Ok(json!(people::not(&e.db, id, &ids)?))).await
+}
+
+#[tauri::command]
+async fn people_hide(app: State<'_, Opened>, id: i64, on: bool) -> Answer {
+    go(app, move |e| Ok(json!(people::hide(&e.db, id, on)?))).await
+}
+
 // ---- pictures ----
 
-/// `/<photo>/<size>` as a JPEG. Pictures of unplugged drives come from the ones kept earlier.
+/// `/<photo>/<size>` or `/face/<face>` as a JPEG. Pictures of unplugged drives come from the ones kept earlier.
 pub fn picture(app: &Opened, path: &str) -> Option<Vec<u8>> {
     let mut parts = path.trim_start_matches('/').split('/');
-    let id = parts.next()?.parse().ok()?;
-    let px: u32 = parts.next()?.parse().ok().filter(|px| [480, 2048, 4096].contains(px))?;
-    let file = app.wait().as_ref().ok()?.thumb_path(id, px).ok()??;
+    let (what, which) = (parts.next()?, parts.next()?);
+    let engine = app.wait().as_ref().ok()?;
+    let file = if what == "face" {
+        engine.face_path(which.parse().ok()?)
+    } else {
+        engine.thumb_path(what.parse().ok()?, which.parse().ok().filter(|px| [480, 2048, 4096].contains(px))?)
+    }
+    .ok()??;
     std::fs::read(file).ok()
 }
 
@@ -364,7 +401,8 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, review, trash, log, trips, original,
             decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, move_marked, restore, empty_trash, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
-            index_pause, use_meaning, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove
+            index_pause, use_meaning, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,
+            use_people, people_list, people_name, people_name_face, people_not, people_hide
         ])
 }
 

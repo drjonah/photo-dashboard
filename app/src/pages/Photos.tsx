@@ -11,12 +11,14 @@ import { AlbumMenu, copyOut } from "../Viewer";
 import { One } from "./One";
 
 /** Any set of photos: the library, a pile to go through, an album, a trip. */
-export function Photos({ page, pile = "library", base = {}, title, sub, actions, empty, one, lead, album }: {
+export function Photos({ page, pile = "library", base = {}, title, sub, actions, empty, one, lead, album, person }: {
   page: string; pile?: string; base?: Filter; title: ReactNode; sub?: ReactNode; actions?: ReactNode; empty: ReactNode;
   /** Offer going through them one at a time. */
   one?: boolean;
   lead?: ReactNode;
   album?: number;
+  /** Whose photos these are, so that ones of someone else can be taken out. */
+  person?: { id: number; name: string | null };
 }) {
   const [view, setView] = useView(page);
   const [size, setSize] = usePref("size", 190);
@@ -84,6 +86,7 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
             <button className="btn" onClick={() => favorite(ids, true).then(clear)} title="F"><Icon name="heart" size={15} />Favorite</button>
             <AlbumMenu ids={ids} className="btn" align="right" label={<><Icon name="album" size={15} />Album</>} />
             {album !== undefined && <button className="btn" onClick={() => act(() => api.removeFromAlbum(album, ids), () => "Removed from this album").then(clear)}>Remove from album</button>}
+            {person && <button className="btn" onClick={() => act(() => api.notPerson(person.id, ids), () => (person.name ? `Not ${person.name}` : "Taken out")).then(clear)}>Not {person.name ?? "this person"}</button>}
             <button className="btn" onClick={() => copyOut(ids)}><Icon name="copyout" size={15} />Copy to</button>
           </div>
         ) : (

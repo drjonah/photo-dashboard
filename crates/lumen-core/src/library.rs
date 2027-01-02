@@ -701,6 +701,9 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
     if let Some(id) = f.get("album").and_then(|v| v.as_i64()) {
         where_.push(crate::albums::in_album(id));
     }
+    if let Some(id) = f.get("person").and_then(|v| v.as_i64()) {
+        where_.push(crate::people::photos_sql(id));
+    }
     if let Some(id) = f.get("event").and_then(|v| v.as_i64()) {
         where_.push(format!("id IN (SELECT file FROM event_items WHERE event={id})"));
     }

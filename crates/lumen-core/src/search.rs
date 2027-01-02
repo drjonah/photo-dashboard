@@ -51,9 +51,11 @@ pub struct Parsed {
 
 impl Parsed {
     /// What is in the picture, as it was typed. Small words in the middle stay, because "a man on
-    /// a horse" is not "a horse on a man".
-    pub fn phrase(&self) -> String {
-        let limit = |w: &str| FAV.contains(&w) || w.starts_with("album:");
+    /// a horse" is not "a horse on a man". The names of people are left out, because those are
+    /// looked up instead.
+    pub fn phrase(&self, names: &[String]) -> String {
+        let named: Vec<String> = names.iter().flat_map(|n| n.split_whitespace()).map(str::to_lowercase).collect();
+        let limit = |w: &str| FAV.contains(&w) || w.starts_with("album:") || named.iter().any(|n| n == w);
         let said: Vec<String> = self.said.iter().map(|w| w.to_lowercase()).filter(|w| !limit(w)).collect();
         let small = |w: &String| FILLER.contains(&w.as_str());
         let Some(first) = said.iter().position(|w| !small(w)) else { return String::new() };
@@ -190,6 +192,11 @@ const FAV: &[&str] = &["fav", "favorite", "favorites", "favourite", "favourites"
 /// "car" inside "card" is noise.
 const FIELDS: &[&str] = &["name", "dir", "camera", "city", "region", "country", "albums"];
 
+/// A word is one of the words in someone's name.
+const NAMED: &str = "instr(' '||lower(p.name)||' ', ' '||lower(?)||' ')>0";
+/// Photos of whoever has the word in their name.
+const SHOWS: &str = "quick IN (SELECT f.quick FROM people p JOIN bunches b ON b.person=p.id JOIN faces f ON f.bunch=b.id WHERE instr(' '||lower(p.name)||' ', ' '||lower(?)||' ')>0)";
+
 /// The search as a condition. `limits` keeps dates, favorites and albums, and leaves out what
 /// would be in the picture.
 pub fn clause(q: &str, today: NaiveDate, limits: bool) -> (String, Vec<String>) {
@@ -223,6 +230,9 @@ pub fn clause(q: &str, today: NaiveDate, limits: bool) -> (String, Vec<String>) 
             continue;
         }
         if limits {
+            // A word that is someone's name still counts.
+            text_where.push(format!("(NOT EXISTS (SELECT 1 FROM people p WHERE {NAMED}) OR {SHOWS})"));
+            text_args.extend([token.clone(), token.clone()]);
             continue;
         }
         let mut forms = Vec::new();
@@ -243,12 +253,14 @@ pub fn clause(q: &str, today: NaiveDate, limits: bool) -> (String, Vec<String>) 
         }
         bits.push("source IN (SELECT id FROM sources WHERE instr(lower(name), lower(?))>0)".into());
         bits.push("id IN (SELECT rowid FROM smart_fts WHERE smart_fts MATCH ?)".into());
+        bits.push(SHOWS.into());
         text_where.push(format!("({})", bits.join(" OR ")));
         for _c in &cols {
             text_args.extend(forms.clone());
         }
         text_args.push(token.clone());
         text_args.push(format!("{{place labels ocr}} : \"{}\"", token.replace('"', " ")));
+        text_args.push(token.clone());
     }
     where_.extend(text_where);
     args.extend(text_args);
@@ -303,12 +315,12 @@ mod tests {
     fn small_words_do_not_have_to_match() {
         let today = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
         let p = parse("Photos of my dog on the beach from summer 2023", today);
-        assert_eq!((p.text.join(" ").as_str(), p.dates.len(), p.phrase().as_str()), ("dog beach", 1, "dog on the beach"));
+        assert_eq!((p.text.join(" ").as_str(), p.dates.len(), p.phrase(&[]).as_str()), ("dog beach", 1, "dog on the beach"));
         let text = |q: &str| parse(q, today).text.join(" ");
         assert_eq!(text("photos from 2023"), "");
         assert_eq!(text("the"), "the", "nothing else to go by");
         assert_eq!(text("\"photos of\" cats"), "photos of cats");
-        assert_eq!(parse("favorites album:Trip a red car", today).phrase(), "red car");
-        assert_eq!(parse("pictures from 2023", today).phrase(), "");
+        assert_eq!(parse("favorites album:Trip a red car", today).phrase(&[]), "red car");
+        assert_eq!(parse("pictures from 2023", today).phrase(&[]), "");
     }
 }
