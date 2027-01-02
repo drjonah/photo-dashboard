@@ -5,7 +5,7 @@ import { PhotoGrid } from "../Grid";
 import { Page, sum } from "../Page";
 import { act, pulse, say, state, useAsk, usePref, useStore } from "../store";
 import { Confirm, Empty, Icon, IconButton, Menu, MenuItem, Segments } from "../ui";
-import { LeftAlone } from "./Trash";
+import { LeftAlone } from "./Staging";
 
 const kinds: Record<PhoneKind, string> = { all: "Photos and videos", photo: "Photos", video: "Videos" };
 const sorts: Record<Sort, string> = { new: "Newest first", old: "Oldest first", big: "Largest first" };
@@ -143,24 +143,22 @@ function Roll({ name, rev, left }: { name: string; rev: number; left: number }) 
     >
       {grid.ids.length > 0 && (
         <div className="ledger">
-          <div className="ledger-rows phone-rows">
-            {only.ids.length > 0 && (
-              <p className="alone"><Icon name="phone" size={16} /><b>{num(only.ids.length)}</b> {only.ids.length === 1 ? "is" : "are"} only on this iPhone<small>{bytes(only.bytes)}</small><span className="grow" />
-                <CopyMenu ids={only.ids} className="btn primary" onDone={done}>Copy {num(only.ids.length)} to<Icon name="down" size={12} /></CopyMenu></p>
-            )}
-            {alike.ids.length > 0 && (
-              <p className="muted"><Icon name="similar" size={16} /><b>{num(alike.ids.length)}</b> {alike.ids.length === 1 ? "has" : "have"} a version on a drive that isn't identical<small>{bytes(alike.bytes)}</small><span className="grow" />
-                <CopyMenu ids={alike.ids} onDone={done}>Copy {num(alike.ids.length)} to<Icon name="down" size={12} /></CopyMenu></p>
-            )}
-            {safe.ids.length > 0 && (
-              <p><Icon name="check" size={16} /><b>{num(safe.ids.length)}</b> {safe.ids.length === 1 ? "is" : "are"} on a drive<small>{bytes(safe.bytes)}</small><span className="grow" />
-                {grid.can_delete ? (
-                  <Confirm className="btn del" disabled={busy} ask="Each copy is read first. Then they go from the iPhone for good." yes={`Delete ${num(safe.ids.length)}`} onYes={() => remove(safe.ids)}>
-                    <Icon name="trash" size={15} />Delete {num(safe.ids.length)} from the iPhone
-                  </Confirm>
-                ) : <small>{grid.icloud ? "iCloud Photos is on, so they can only be deleted on the iPhone" : "This iPhone doesn't allow deleting over the cable"}</small>}</p>
-            )}
-          </div>
+          {only.ids.length > 0 && (
+            <p className="alone"><Icon name="phone" size={16} /><b>{num(only.ids.length)}</b> {only.ids.length === 1 ? "is" : "are"} only on this iPhone<small>{bytes(only.bytes)}</small><span className="grow" />
+              <CopyMenu ids={only.ids} className="btn primary" onDone={done}>Copy {num(only.ids.length)} to<Icon name="down" size={12} /></CopyMenu></p>
+          )}
+          {alike.ids.length > 0 && (
+            <p className="muted"><Icon name="similar" size={16} /><b>{num(alike.ids.length)}</b> {alike.ids.length === 1 ? "has" : "have"} a version on a drive that isn't identical<small>{bytes(alike.bytes)}</small><span className="grow" />
+              <CopyMenu ids={alike.ids} onDone={done}>Copy {num(alike.ids.length)} to<Icon name="down" size={12} /></CopyMenu></p>
+          )}
+          {safe.ids.length > 0 && (
+            <p><Icon name="check" size={16} /><b>{num(safe.ids.length)}</b> {safe.ids.length === 1 ? "is" : "are"} on a drive<small>{bytes(safe.bytes)}</small><span className="grow" />
+              {grid.can_delete ? (
+                <Confirm className="btn del" disabled={busy} ask="Each copy is read first. Then they go from the iPhone for good." yes={`Delete ${num(safe.ids.length)}`} onYes={() => remove(safe.ids)}>
+                  <Icon name="trash" size={15} />Delete {num(safe.ids.length)} from the iPhone
+                </Confirm>
+              ) : <small>{grid.icloud ? "iCloud Photos is on, so they can only be deleted on the iPhone" : "This iPhone doesn't allow deleting over the cable"}</small>}</p>
+          )}
         </div>
       )}
       <LeftAlone held={held} onClose={() => setHeld([])} />

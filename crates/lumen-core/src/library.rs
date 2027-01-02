@@ -638,13 +638,11 @@ pub fn counts(db: &Db) -> Result<Value> {
 
 pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) {
     use rusqlite::types::Value as V;
-    let mut where_ = vec![if pile == "marked" {
-        format!("{ITEM} AND decision='delete'")
+    let mut where_ = vec![if pile == "staged" {
+        format!("(({ITEM} AND decision='delete') OR id IN (SELECT item FROM trash WHERE status='moved'))")
     } else if pile == "library" {
         // Asked about certain drives, show all that is on them.
         if f.get("sources").is_some_and(|v| v.is_array()) { ITEM } else { ONE }.to_string()
-    } else if pile == "trash" {
-        "id IN (SELECT item FROM trash WHERE status='moved')".to_string()
     } else {
         OPEN.to_string()
     }];

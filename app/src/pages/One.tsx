@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, pic, type Decision } from "../api";
 import { bytes, clock, num, place, short } from "../format";
-import { decide, favorite, look, undo, useAsk, viewing } from "../store";
+import { decide, favorite, look, undo, useAsk, viewing, go } from "../store";
 import { Empty, Icon, IconButton, useKeys } from "../ui";
 import { FIT, ZoomPhoto } from "../Zoom";
 
@@ -65,7 +65,8 @@ export function One({ ids }: { ids: number[] }) {
   if (id === undefined) {
     return (
       <Empty icon="check" title="That's all of them">
-        <p>{num(tally.delete)} marked to delete, {num(tally.keep)} kept.</p>
+        <p>{num(tally.delete)} staged, {num(tally.keep)} kept.</p>
+        {tally.delete > 0 && <button className="btn primary" onClick={() => go("staging")}>Go to Staging</button>}
         <button className="btn" onClick={back}>Go back one</button>
       </Empty>
     );
@@ -82,7 +83,7 @@ export function One({ ids }: { ids: number[] }) {
       </div>
       <div className="one-keys">
         <IconButton icon="undo" label="Back (Z)" onClick={back} disabled={!done.current.length} />
-        <button className="big del" onClick={() => on("delete")}><Icon name="trash" />Delete<kbd>D</kbd></button>
+        <button className="big del" onClick={() => on("delete")}><Icon name="trash" />Stage<kbd>D</kbd></button>
         <button className="big" onClick={() => on(null)}>Skip<kbd>S</kbd></button>
         <button className="big keep" onClick={() => on("keep")}><Icon name="check" />Keep<kbd>K</kbd></button>
         <span className="one-at">{num(at + 1)} of {num(list.length)}</span>

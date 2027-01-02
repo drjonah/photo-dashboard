@@ -21,9 +21,9 @@ Before pointing Lumen at a real drive, copy a few photos to a folder and try tha
 ## How it works
 
 1. **Scan.** Reads the photos and videos in the folders you add. Scanning never changes a file. A later scan reads only what is new or changed.
-2. **Review.** Duplicates, Similar, Screenshots, Suggested, and Everything else. Mark what should go.
-3. **Move.** Marked files move to `To Delete (Photo Cleanup)` on their own drive, and can be put back from there.
-4. **Delete.** Only what is in To Delete can be deleted for good, and only after you confirm the total.
+2. **Review.** Go through Duplicates, Similar, Screenshots, Suggested and Everything else, and stage what should go.
+3. **Staging.** Staged photos wait together. Nothing has changed on the drives yet, and any of them can be taken back.
+4. **Delete.** One button deletes everything in Staging for good, after saying how many photos exist nowhere else.
 
 The highest drive in the list keeps its copy of a duplicate, unless another copy has more parts, such as the video of a live photo.
 
@@ -34,10 +34,10 @@ The library shows one of each photo, however many copies there are. Unplugged dr
 All changes to files on drives are in [`mover.rs`](crates/lumen-core/src/mover.rs).
 
 - Two files are duplicates only when their whole contents match (SHA-256). Similar photos are never treated as copies.
-- Before a duplicate moves, it and the copy being kept are both read in full again. Before it is deleted for good, the surviving copy is read once more. A copy on an unplugged drive doesn't count.
-- A photo with no other copy has to be approved separately, both to move and to delete.
-- Protected folders can't be marked. Nothing is ever overwritten.
-- A move is written down before it happens, so a crash or a pulled cable can't lose track of a file.
+- Before a duplicate is deleted, it and the copy being kept are both read in full again. A copy on an unplugged drive doesn't count.
+- Photos with no other copy are counted apart, and can be left out with one click when the rest is deleted.
+- Protected folders can't be staged. Nothing is ever overwritten.
+- A file moves to `To Delete (Photo Cleanup)` on its own drive just before it is deleted, and that is written down first. If a crash or a pulled cable cuts a deletion short, what was left there shows up in Staging and can be put back.
 - Every move, restore and deletion is listed under Activity.
 
 ## iPhone
@@ -52,7 +52,7 @@ A plugged-in iPhone shows up under Drives: look through it, copy photos to a dri
 
 ## Finding photos
 
-Of similar photos, Lumen picks the one to keep by picture quality, clear faces and sharpness, as measured by macOS 15 or later. Suggested holds photos that look weak or only practical. It never marks anything by itself, and it leaves out favorites, album photos and photos where it sees people. Each suggestion says what it is based on.
+Of similar photos, Lumen picks the one to keep by picture quality, clear faces and sharpness, as measured by macOS 15 or later. Suggested holds photos that look weak or only practical. It never stages anything by itself, and it leaves out favorites, album photos and photos where it sees people. Each suggestion says what it is based on.
 
 Search understands file names, folders, cameras, places, dates, what is in the picture, and text in it: `beach`, `tokyo april 2024`, `receipt`. Filters, the map, trips, favorites, albums and On this day use the same index.
 
@@ -64,11 +64,11 @@ The map is drawn on this computer. Its optional street view loads tiles from ope
 | --- | --- |
 | `/` | search |
 | arrows, `Enter` | move, open |
-| `D`, `K` | mark for deletion, keep |
+| `D`, `K` | stage for deletion, keep |
 | `F` | favorite |
 | `X`, `⌘A` | select, select all |
 | `I` | details, in the viewer |
-| `Z`, `⌘Z` | undo the last mark |
+| `Z`, `⌘Z` | undo the last choice |
 | `Esc` | back |
 | `⌘,` | settings |
 
@@ -93,7 +93,7 @@ npm --prefix app run lint
 python3 -m unittest discover -s tests
 ```
 
-To go through the real window with made-up photos, give it a new folder whose name ends in `-window-test`. It moves files there and puts them back.
+To go through the real window with made-up photos, give it a new folder whose name ends in `-window-test`. It deletes files there.
 
 ```
 npm --prefix app run build

@@ -138,7 +138,18 @@ export function Empty({ icon, title, children }: { icon: IconName; title: string
 }
 
 /** A button that asks once more in place, also when its key `hot` is pressed, before doing something that can't be taken back. */
-export function Confirm({ children, ask, yes, onYes, className = "btn", disabled, hot, title }: { children: ReactNode; ask: string; yes: string; onYes: () => void; className?: string; disabled?: boolean; hot?: string; title?: string }) {
+export function Confirm({ children, ask, yes, onYes, or, className = "btn", disabled, hot, title }: {
+  children: ReactNode;
+  ask: string;
+  yes: string;
+  onYes: () => void;
+  /** A smaller answer, next to the full one. */
+  or?: { label: string; onYes: () => void };
+  className?: string;
+  disabled?: boolean;
+  hot?: string;
+  title?: string;
+}) {
   const [asking, setAsking] = useState(false);
   // The answer appears under the pointer, so a double click must not give it.
   const [ready, setReady] = useState(false);
@@ -162,12 +173,12 @@ export function Confirm({ children, ask, yes, onYes, className = "btn", disabled
       </button>
     );
   }
+  const answer = (f: () => void) => () => ready && (setAsking(false), f());
   return (
     <span className="confirm" onKeyDown={(e) => e.key === "Escape" && setAsking(false)}>
       <span>{ask}</span>
-      <button className="btn danger" onClick={() => ready && (setAsking(false), onYes())}>
-        {yes}
-      </button>
+      <button className="btn danger" onClick={answer(onYes)}>{yes}</button>
+      {or && <button className="btn" onClick={answer(or.onYes)}>{or.label}</button>}
       <button className="btn" ref={no} onClick={() => setAsking(false)}>
         Cancel
       </button>

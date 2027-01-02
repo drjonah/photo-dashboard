@@ -83,7 +83,9 @@ function Open({ ids, at, next, same }: Viewing) {
     if (to === "delete" && item.protected) return say("This photo is in a protected folder", "bad");
     const off = item.decision === to;
     await decide([id], off ? null : to);
-    if (!off && (advance === "always" || (advance === "piles" && next))) at + 1 < ids.length ? move(at + 1) : close();
+    const now = viewing.get(); // closed or moved on meanwhile: stay there
+    const on = advance === "always" || (advance === "piles" && next);
+    if (on && !off && now?.ids === ids && now.at === at) at + 1 < ids.length ? move(at + 1) : close();
   };
   useKeys((e) => {
     if (e.metaKey && e.key === "z") return undo(), true;
@@ -121,7 +123,7 @@ function Open({ ids, at, next, same }: Viewing) {
             ) : (
               <>
                 <button className={`btn keep${item.decision === "keep" ? " on" : ""}`} onClick={() => choose("keep")} title="Keep (K)"><Icon name="check" size={15} />{item.decision === "keep" ? "Kept" : "Keep"}</button>
-                <button className={`btn del${item.decision === "delete" ? " on" : ""}`} disabled={!!item.protected} onClick={() => choose("delete")} title={item.protected ? "In a protected folder" : "Delete (D)"}><Icon name="trash" size={15} />{item.decision === "delete" ? "Marked" : "Delete"}</button>
+                <button className={`btn del${item.decision === "delete" ? " on" : ""}`} disabled={!!item.protected} onClick={() => choose("delete")} title={item.protected ? "In a protected folder" : "Stage for deletion (D)"}><Icon name="trash" size={15} />{item.decision === "delete" ? "Staged" : "Stage"}</button>
               </>
             )}
             <IconButton icon="heart" label={item.fav ? "Remove from favorites (F)" : "Favorite (F)"} on={item.fav} fill={item.fav} onClick={() => favorite([id], !item.fav)} />
@@ -213,8 +215,8 @@ function Details({ item, names }: { item: Item; names?: { id: number }[] }) {
         )}
         <dt>{item.copies_list.length ? `${item.copies_list.length + 1} copies` : "Only copy"}</dt>
         <dd className="spots">
-          <Spot drive={item.drive} rel={item.rel} on={item.connected} note={item.state === "trashed" ? "In To Delete" : item.decision === "delete" ? "Marked to delete" : ""} lock={!!item.protected} />
-          {item.copies_list.map((c) => <Spot key={c.id} drive={c.drive} rel={c.rel} on={c.connected} note={c.decision === "delete" ? "Marked to delete" : ""} lock={!!c.protected} />)}
+          <Spot drive={item.drive} rel={item.rel} on={item.connected} note={item.state === "trashed" || item.decision === "delete" ? "Staged" : ""} lock={!!item.protected} />
+          {item.copies_list.map((c) => <Spot key={c.id} drive={c.drive} rel={c.rel} on={c.connected} note={c.decision === "delete" ? "Staged" : ""} lock={!!c.protected} />)}
         </dd>
         {item.alike_items && item.alike_items.length > 0 && (
           <><dt>Similar</dt><dd className="alike">{item.alike_items.slice(0, 8).map((id) => (

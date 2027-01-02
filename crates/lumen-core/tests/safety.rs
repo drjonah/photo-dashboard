@@ -161,13 +161,13 @@ fn move_restore_empty_and_never_overwrite() {
     let ids = fx.add(&[&fx.a, &fx.b]);
     let extra = fx.row("x.jpg", Some(ids[1]));
     library::mark_extras(&fx.engine.db, &[extra.full.clone().unwrap()]).unwrap();
-    mover::move_marked(&fx.engine.db, 1, false, false, &Work::default()).unwrap();
+    mover::move_marked(&fx.engine.db, 1, false, &Work::default()).unwrap();
     assert_eq!(files(&fx.b), vec!["To Delete (Photo Cleanup)/dump/x.jpg"]);
     mover::restore(&fx.engine.db, None, &Work::default()).unwrap();
     assert_eq!(files(&fx.b), vec!["dump/x.jpg"]);
     library::decide(&fx.engine.db, &[fx.row("x.jpg", Some(ids[1])).id], Some("delete"), false).unwrap();
-    mover::move_marked(&fx.engine.db, 1, false, false, &Work::default()).unwrap();
-    mover::empty(&fx.engine.db, 1, None, &Work::default()).unwrap();
+    mover::move_marked(&fx.engine.db, 1, false, &Work::default()).unwrap();
+    mover::delete_staged(&fx.engine.db, 1, None, &Work::default()).unwrap();
     assert_eq!(files(&fx.a), vec!["keep/x.jpg"]);
     assert!(files(&fx.b).is_empty());
 }
@@ -180,7 +180,7 @@ fn kept_copy_changed_blocks_move() {
     let ids = fx.add(&[&fx.a, &fx.b]);
     library::mark_extras(&fx.engine.db, &[fx.row("x.jpg", Some(ids[1])).full.unwrap()]).unwrap();
     put(&fx.a.join("keep/x.jpg"), &[b'r'; 200]);
-    let r = mover::move_marked(&fx.engine.db, 1, false, false, &Work::default()).unwrap();
+    let r = mover::move_marked(&fx.engine.db, 1, false, &Work::default()).unwrap();
     assert_eq!(r["held_count"].as_i64().unwrap(), 1);
     assert_eq!(files(&fx.b), vec!["dump/x.jpg"]);
 }
@@ -198,10 +198,10 @@ fn last_copy_needs_separate_approval() {
         true,
     )
     .unwrap();
-    let s = mover::summary(&fx.engine.db).unwrap();
-    assert_eq!(s["copy"]["count"], 0);
+    let s = mover::staging(&fx.engine.db).unwrap();
+    assert_eq!(s["copies"]["count"], 0);
     assert_eq!(s["last"]["count"], 2);
-    assert!(mover::move_marked(&fx.engine.db, 2, false, false, &Work::default()).is_err());
+    assert!(mover::move_marked(&fx.engine.db, 2, false, &Work::default()).is_err());
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn nothing_is_overwritten_on_move_or_restore() {
     let ids = fx.add(&[&fx.a, &fx.b]);
     library::mark_extras(&fx.engine.db, &[fx.row("x.jpg", Some(ids[1])).full.unwrap()]).unwrap();
     put(&fx.b.join("To Delete (Photo Cleanup)/dump/x.jpg"), b"older");
-    mover::move_marked(&fx.engine.db, 1, false, false, &Work::default()).unwrap();
+    mover::move_marked(&fx.engine.db, 1, false, &Work::default()).unwrap();
     let got = files(&fx.b);
     assert!(got.iter().any(|p| p.ends_with("x (2).jpg")));
     put(&fx.b.join("dump/x.jpg"), b"new file");

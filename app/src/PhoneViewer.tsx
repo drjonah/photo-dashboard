@@ -7,8 +7,8 @@ import { Confirm, Icon, IconButton, useKeys } from "./ui";
 import { close, Film, Spot } from "./Viewer";
 import { FIT, ZoomPhoto, type View } from "./Zoom";
 
-/** One photo on the phone. Like the library's viewer, without marks: nothing waits in To Delete
- *  on a phone. */
+/** One photo on the phone. Like the library's viewer, without staging: that is for
+ *  photos on drives. */
 export function PhoneViewer({ ids, at }: Viewing) {
   const id = ids[at];
   const p = useStore(pulse);
