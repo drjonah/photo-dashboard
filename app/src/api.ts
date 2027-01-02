@@ -71,14 +71,18 @@ export type Item = {
   album_list: { id: number; name: string }[];
   labels: string[];
   text: string;
+  /** Why it is suggested for deletion, when it is. */
+  why: string | null;
   parts: { id: number; name: string; kind: string; size: number }[];
   copies_list: { id: number; drive: string; rel: string; connected: boolean; decision: Decision; protected: number }[];
   alike_items?: number[];
 };
 
 /** A photo inside a group of copies or lookalikes. */
-export type Member = Omit<Item, "drive" | "connected" | "original" | "state" | "album_list" | "labels" | "text" | "parts" | "copies_list" | "alike_items"> & {
+export type Member = Omit<Item, "drive" | "connected" | "original" | "state" | "album_list" | "labels" | "text" | "why" | "parts" | "copies_list" | "alike_items"> & {
   keeper: number;
+  /** Why it is the one to keep, or what it does worse. */
+  reason?: string | null;
 };
 export type Group = { key: string; items: Member[]; similar?: boolean };
 
@@ -101,7 +105,7 @@ export type Drive = {
 };
 
 export type Sum = { count: number; bytes: number };
-export type Pile = "dup" | "sim" | "shot" | "rest";
+export type Pile = "dup" | "sim" | "shot" | "ideas" | "rest";
 export type Album = { id: number; name: string; count: number; covers: number[] };
 
 export type State = {
@@ -153,6 +157,8 @@ export type Pulse = {
   queue: number[];
   job: Job | null;
   index: { running: boolean; paused: boolean; done: number; total: number };
+  /** The model for searching by what photos look like, and how much of it is here. */
+  meaning: { on: boolean; ready: boolean; working: boolean; got: number; size: number; error: string | null };
 };
 
 export type Trip = { id: number; kind: "trip" | "event"; name: string; start: string; end: string; place: string | null; country: string | null; cover: number; count: number };
@@ -174,6 +180,7 @@ export const api = {
   pulse: () => call<Pulse>("pulse"),
   state: () => call<State>("state"),
   grid: (pile: string, filter: Filter, sort: Sort) => call<Grid>("grid", { pile, filter, sort }),
+  looksLike: (pile: string, filter: Filter) => call<Grid>("looks_like", { pile, filter }),
   facets: (pile: string, filter: Filter) => call<Facets>("facets", { pile, filter }),
   item: (id: number) => call<Item>("item", { id }),
   groups: (similar: boolean, filter: Filter, sort: Sort, offset: number, limit: number) =>
@@ -212,6 +219,7 @@ export const api = {
   scan: (id: number) => call<void>("scan", { id }),
   pause: (id: number) => call<void>("pause", { id }),
   pauseIndex: (on: boolean) => call<void>("index_pause", { on }),
+  useMeaning: (on: boolean) => call<void>("use_meaning", { on }),
   fav: (ids: number[], on: boolean) => call<void>("fav", { ids, on }),
   createAlbum: (name: string, ids: number[]) => call<{ id: number; name: string }>("albums_create", { name, ids }),
   renameAlbum: (id: number, name: string) => call<void>("albums_rename", { id, name }),

@@ -9,6 +9,21 @@ const BETWEEN = 22;
 export type Head = { x: number; y: number; w: number; day: string; places: string; from: number; count: number };
 export type Layout = { x: Float64Array; y: Float64Array; w: Float32Array; h: Float32Array; heads: Head[]; height: number };
 
+/** Stands in for the day of photos that only look like what was searched for. */
+export const ALSO = "also";
+
+/** One grid after another, with a heading of its own. */
+export const withAlso = (a: Grid, b: Grid): Grid => ({
+  ids: [...a.ids, ...b.ids],
+  src: [...a.src, ...b.src],
+  ratio: [...a.ratio, ...b.ratio],
+  flags: [...a.flags, ...b.flags],
+  color: [...a.color, ...b.color],
+  secs: { ...a.secs, ...b.secs },
+  days: [...a.days, [ALSO, b.ids.length, ""]],
+  bytes: a.bytes + b.bytes,
+});
+
 /** A day too short for a whole row, waiting for others to share one with. */
 type Short = { day: string; places: string; from: number; count: number; ratios: number };
 

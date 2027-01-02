@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ALIKE, COPIES, FAV, KEPT, LIVE, MARKED, PROTECTED, VIDEO, pic, type Grid } from "./api";
 import { day, month, num, seconds } from "./format";
-import { layOut, lower, type Head } from "./layout";
+import { ALSO, layOut, lower, type Head } from "./layout";
 import { decide, favorite, lastSeen, look, viewing } from "./store";
 import { Icon, useKeys, useSize } from "./ui";
 
@@ -222,7 +222,7 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
         <div className="grid-in" style={{ height: plan.height + 32, width }}>
           {heads.map((h) => (
             <div key={h.from} className="day" style={{ transform: `translate(${h.x}px, ${h.y}px)`, width: h.w }}>
-              <button onClick={() => pickDay(h)} title={`Select ${num(h.count)}`}>{h.day ? day(h.day) : "No date"}</button>
+              <button onClick={() => pickDay(h)} title={`Select ${num(h.count)}`}>{h.day === ALSO ? "Also looks like this" : h.day ? day(h.day) : "No date"}</button>
               {h.w > 260 && <small>{h.places}</small>}
             </div>
           ))}
@@ -251,7 +251,7 @@ function Scrubber({ heads, height, tall, top, onJump }: { heads: Head[]; height:
     let prev = -99;
     return out.filter((o) => {
       const px = (o.y / height) * tall;
-      if (px - prev < 20 || o.year === "?") return false;
+      if (px - prev < 20 || o.year === "?" || o.year === ALSO) return false;
       prev = px;
       return true;
     });
@@ -282,7 +282,7 @@ function Scrubber({ heads, height, tall, top, onJump }: { heads: Head[]; height:
     >
       {years.map((y) => <span key={y.year + y.y} style={{ top: `${(y.y / height) * 100}%` }}>{y.year}</span>)}
       <i style={{ top: `${Math.min(99.5, (top / Math.max(1, height - tall + 32)) * 100)}%` }} />
-      {at !== null && head && <b style={{ top: `${Math.max(2, Math.min(97, at * 100))}%` }}>{head.day ? month(head.day) : "No date"}</b>}
+      {at !== null && head && <b style={{ top: `${Math.max(2, Math.min(97, at * 100))}%` }}>{head.day === ALSO ? "Also looks like this" : head.day ? month(head.day) : "No date"}</b>}
     </div>
   );
 }

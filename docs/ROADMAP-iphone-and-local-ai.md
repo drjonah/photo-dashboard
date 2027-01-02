@@ -1,6 +1,6 @@
 # Lumen roadmap: iPhone import and local AI
 
-Status: Part 1 is built and works with a pretend iPhone in the sample library. It was never tried on a real one, so real phones are off unless the app is started with `LUMEN_PHONE=1`. Parts 2 and 3 are planned.
+Status: the iPhone part works with a pretend iPhone in the sample library, and was never tried on a real one. The parts of local AI that are built replace what this page planned for them. Both are described in the [README](../README.md). The rest is a plan.
 Target: the first releases after the Tauri + Rust + React rewrite ships.
 Written January 1, 2027.
 

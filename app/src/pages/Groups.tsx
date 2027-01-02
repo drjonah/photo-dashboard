@@ -162,6 +162,7 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
             <small>
               <em className={mp(i) === most && items.some((o) => mp(o) < most) ? "best" : ""}>{i.width ? `${i.width} × ${i.height}` : ""}</em> {bytes(i.size)}{i.edited ? " · Edited" : ""}{i.fav ? " · Favorite" : ""}
             </small>
+            {i.reason && <small>{i.reason}</small>}
           </span>
           <IconButton icon="trash" label={i.decision === "delete" ? "Take back" : "Delete this one"} on={i.decision === "delete"} disabled={!!i.protected} onClick={() => decide([i.id], i.decision === "delete" ? null : "delete")} />
         </figcaption>

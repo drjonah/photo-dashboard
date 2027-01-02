@@ -96,6 +96,7 @@ pub fn item(db: &Db, fid: i64) -> Result<Value> {
     out["fav"] = json!(albums::is_fav(db, &r)?);
     out["album_list"] = json!(albums::albums_for(db, &r)?);
     out["labels"] = json!(r.labels.as_deref().unwrap_or("").split(", ").filter(|s| !s.is_empty()).take(6).collect::<Vec<_>>());
+    out["why"] = json!(db.read(|c| crate::recommend::why(c, fid, r.quick.as_deref().unwrap_or("")))?);
     out["text"] = json!(r.ocr.as_deref().unwrap_or("").chars().take(600).collect::<String>());
     let parts: Vec<Value> = db.read(|c| {
         let mut stmt = c.prepare_cached("SELECT id, name, kind, size FROM files WHERE parent=?1 AND state=?2")?;

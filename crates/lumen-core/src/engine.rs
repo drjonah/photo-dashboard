@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::albums;
 use crate::browse;
@@ -17,8 +18,11 @@ use crate::events;
 use crate::import;
 use crate::indexer;
 use crate::library::{self, ITEM, ONE};
+use crate::meaning::{self, Finder};
+use crate::model::Model;
 use crate::mover::{self, Work};
 use crate::phone;
+use crate::taste;
 use crate::scanner::{self, ScanCtl, ScanStatus};
 use crate::thumbs::Thumbs;
 
@@ -33,12 +37,25 @@ struct Busy {
     errors: HashMap<i64, String>,
 }
 
+/// The latest choice that was learned from, and when.
+#[derive(Default)]
+struct Learned {
+    batch: Option<i64>,
+    at: Option<Instant>,
+}
+
+/// A few choices are learned from together.
+const LEARN_EVERY: Duration = Duration::from_secs(20);
+
 #[derive(Clone)]
 pub struct Engine {
     pub db: Arc<Db>,
     pub thumbs: Arc<Thumbs>,
     busy: Arc<Mutex<Busy>>,
     index: Arc<indexer::Ctl>,
+    model: Arc<Model>,
+    finder: Arc<Finder>,
+    learned: Arc<Mutex<Learned>>,
     index_again: Arc<Mutex<bool>>,
     connected: Arc<Mutex<BTreeSet<i64>>>,
     sample: bool,
@@ -72,6 +89,9 @@ impl Engine {
         index.paused.store(db.setting("index_paused")?.as_deref() == Some("1"), Ordering::SeqCst);
         let e = Self {
             thumbs: Arc::new(Thumbs::new(&db.home)),
+            model: Arc::new(Model::new(&db.home, db.setting("meaning")?.as_deref() == Some("1"))),
+            finder: Default::default(),
+            learned: Default::default(),
             db,
             busy: Default::default(),
             index: Arc::new(index),
@@ -81,6 +101,10 @@ impl Engine {
             phone: Default::default(),
         };
         *e.connected.lock() = e.plugged_in()?;
+        if e.db.setting("meaning")?.as_deref() == Some("1") {
+            // Goes on with a download that was cut off.
+            e.get_model();
+        }
         Ok(e)
     }
 
@@ -137,7 +161,11 @@ impl Engine {
     }
 
     pub fn move_marked(&self, expected: i64, allow_last: bool, allow_shots: bool) -> Result<Value> {
-        self.alone(|w| mover::move_marked(&self.db, expected, allow_last, allow_shots, w))
+        self.alone(|w| {
+            // Once they are gone for good, nothing else shows that they were deleted.
+            taste::remember(&self.db)?;
+            mover::move_marked(&self.db, expected, allow_last, allow_shots, w)
+        })
     }
 
     pub fn restore(&self, items: Option<&[i64]>) -> Result<Value> {
@@ -199,7 +227,7 @@ impl Engine {
                 if pending > 0 {
                     return Err(Error::msg("This drive still has files in To Delete. Restore or delete them first."));
                 }
-                for (table, id) in [("vision", "file"), ("places", "file"), ("smart_fts", "rowid"), ("history", "file")] {
+                for (table, id) in [("vision", "file"), ("scores", "file"), ("places", "file"), ("smart_fts", "rowid"), ("history", "file")] {
                     c.execute(&format!("DELETE FROM {table} WHERE {id} IN (SELECT id FROM files WHERE source=?1)"), [sid])?;
                 }
                 c.execute("DELETE FROM files WHERE source=?1", [sid])?;
@@ -270,7 +298,7 @@ impl Engine {
     pub fn scan_blocking(&self, sid: i64) -> Result<()> {
         let ctl = ScanCtl { stop: AtomicBool::new(false) };
         scanner::scan_source(&self.db, &self.thumbs, sid, &ctl, |_| {})?;
-        indexer::run(&self.db, &self.thumbs, &indexer::Ctl::default())
+        self.analyze(&indexer::Ctl::default())
     }
 
     /// Read a drive in the background, after any that are already waiting.
@@ -347,6 +375,34 @@ impl Engine {
 
     // ---- background analysis ----
 
+    fn analyze(&self, ctl: &indexer::Ctl) -> Result<()> {
+        indexer::run(&self.db, &self.thumbs, ctl)?;
+        meaning::pass(&self.db, &self.thumbs, ctl, &self.model)?;
+        if self.model.ready() {
+            taste::learn(&self.db)?;
+        }
+        Ok(())
+    }
+
+    /// Learn from new choices, when nothing else is going on.
+    fn learn_soon(&self) -> Result<()> {
+        let idle = |x: &AtomicBool| !x.load(Ordering::SeqCst);
+        if !self.model.ready() || !idle(&self.index.paused) || !idle(&self.index.busy) || !idle(&self.index.running) {
+            return Ok(());
+        }
+        let mut last = self.learned.lock();
+        if last.at.is_some_and(|t| t.elapsed() < LEARN_EVERY) {
+            return Ok(());
+        }
+        let batch = self.db.read(|c| Ok(c.query_row("SELECT MAX(batch) FROM history", [], |r| r.get(0))?))?;
+        if last.batch != batch {
+            *last = Learned { batch, at: Some(Instant::now()) };
+            let db = self.db.clone();
+            std::thread::spawn(move || taste::learn(&db));
+        }
+        Ok(())
+    }
+
     pub fn start_index(&self) {
         {
             let mut again = self.index_again.lock();
@@ -358,7 +414,7 @@ impl Engine {
         let e = self.clone();
         std::thread::spawn(move || loop {
             *e.index_again.lock() = false;
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| indexer::run(&e.db, &e.thumbs, &e.index)));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| e.analyze(&e.index)));
             let again = e.index_again.lock();
             if !*again || e.index.paused.load(Ordering::SeqCst) {
                 e.index.running.store(false, Ordering::SeqCst);
@@ -376,10 +432,44 @@ impl Engine {
         Ok(())
     }
 
+    // ---- search by meaning ----
+
+    /// Turning it on downloads the model first. Turning it off deletes the model, and keeps what
+    /// it learned about each photo so turning it on again is quick.
+    pub fn use_meaning(&self, on: bool) -> Result<()> {
+        self.db.set_setting("meaning", if on { "1" } else { "0" })?;
+        if on {
+            self.get_model();
+            if self.model.ready() {
+                self.start_index();
+            }
+        } else {
+            self.model.remove();
+            self.finder.rest(Duration::ZERO);
+        }
+        self.db.bump();
+        Ok(())
+    }
+
+    fn get_model(&self) {
+        let e = self.clone();
+        self.model.get(move || {
+            e.db.bump();
+            e.start_index();
+        });
+    }
+
+    /// Photos that look like what was typed and that `library::grid` doesn't find, best first.
+    pub fn looks_like(&self, pile: &str, filter: &Value) -> Result<Value> {
+        self.finder.grid(&self.db, &self.model, pile, filter)
+    }
+
     // ---- what the app shows ----
 
     /// Cheap enough to ask for every second. `rev` changes when anything else should be read again.
     pub fn pulse(&self) -> Result<Value> {
+        self.finder.rest(Duration::from_secs(60));
+        self.learn_soon()?;
         let here = self.plugged_in()?;
         let came_back = {
             let mut last = self.connected.lock();
@@ -407,6 +497,7 @@ impl Engine {
             "job": b.job.as_ref().map(|w| w.progress.lock().clone()),
             "index": self.index.status(),
             "phone": self.phone.status(),
+            "meaning": self.model.status(),
         }))
     }
 
@@ -430,7 +521,7 @@ impl Engine {
             "albums": albums::list_albums(&self.db)?,
             "favorites": favorites,
             "trips": trips,
-            "analysis_left": indexer::pending(&self.db)?,
+            "analysis_left": indexer::pending(&self.db)?.max(meaning::pending(&self.db, &self.model)?),
             "sample": self.sample,
         }))
     }
