@@ -5,7 +5,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 
 use crate::error::Result;
-use crate::library::FileRow;
+use crate::library::{self, FileRow};
+use crate::taste;
 
 /// What was measured in one picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -38,14 +39,37 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS scores(
   people INTEGER NOT NULL DEFAULT 0, faces INTEGER NOT NULL DEFAULT 0, face REAL, sharp REAL);
 CREATE INDEX IF NOT EXISTS s_quick ON scores(quick);";
 
-/// Photos that are weak or only practical. People, favorites and album photos are left out,
-/// because a score can't tell what a picture means to someone.
-pub fn dull_sql() -> String {
+/// Photos without people that aren't a favorite or in an album. Only these are suggested, because
+/// nothing measured can tell what a picture means to someone.
+pub fn spare_sql() -> String {
     // Two ways of noticing people, because either one can miss someone.
     let labels: String = PEOPLE.iter().map(|w| format!(" AND instr(', '||ifnull(labels,'')||',', ', {w},')=0")).collect();
     format!(
-        "kind='photo' AND fav=0 AND albums=''{labels} AND id IN (SELECT s.file FROM scores s WHERE s.quick=files.quick AND s.faces=0 AND s.people=0 AND (s.utility=1 OR s.score<={WEAK}))"
+        "fav=0 AND albums=''{labels} AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.file=files.id AND s.quick=files.quick AND (s.faces>0 OR s.people>0))"
     )
+}
+
+/// Photos that are weak or only practical.
+pub fn dull_sql() -> String {
+    format!(
+        "kind='photo' AND {} AND id IN (SELECT s.file FROM scores s WHERE s.quick=files.quick AND (s.utility=1 OR s.score<={WEAK}))",
+        spare_sql()
+    )
+}
+
+/// Why a photo is suggested, when it is.
+pub fn why(c: &Connection, id: i64, quick: &str) -> Result<Option<String>> {
+    let is = |pile: &str| -> Result<bool> {
+        let sql = format!("SELECT EXISTS(SELECT 1 FROM files WHERE id=?1 AND {} AND {})", library::OPEN, library::pile_pred(pile).unwrap_or_default());
+        Ok(c.query_row(&sql, [id], |r| r.get(0))?)
+    };
+    if is("taste")? {
+        return taste::reason(c, quick);
+    }
+    if is("dull")? {
+        return Ok(known(c, quick)?.and_then(|q| dull_reason(&q)).map(str::to_string));
+    }
+    Ok(None)
 }
 
 pub fn save(c: &Connection, file: i64, quick: &str, q: &Quality) -> Result<()> {
@@ -77,7 +101,7 @@ pub fn for_rows(c: &Connection, rows: &[FileRow]) -> Result<HashMap<i64, Quality
 }
 
 /// Why a photo is in the dull pile.
-pub fn dull_reason(q: &Quality) -> Option<&'static str> {
+fn dull_reason(q: &Quality) -> Option<&'static str> {
     if q.faces > 0 || q.people > 0 {
         None
     } else if q.utility {

@@ -150,6 +150,7 @@ impl Db {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::recommend::SCHEMA)?;
         conn.execute_batch(crate::meaning::SCHEMA)?;
+        conn.execute_batch(crate::taste::SCHEMA)?;
         migrate(&conn)?;
         Ok(Self {
             home,

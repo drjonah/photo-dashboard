@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::albums;
 use crate::browse;
@@ -21,6 +21,7 @@ use crate::library::{self, ITEM, ONE};
 use crate::meaning::{self, Finder};
 use crate::model::Model;
 use crate::mover::{self, Work};
+use crate::taste;
 use crate::scanner::{self, ScanCtl, ScanStatus};
 use crate::thumbs::Thumbs;
 
@@ -35,6 +36,16 @@ struct Busy {
     errors: HashMap<i64, String>,
 }
 
+/// The latest choice that was learned from, and when.
+#[derive(Default)]
+struct Learned {
+    batch: Option<i64>,
+    at: Option<Instant>,
+}
+
+/// A few choices are learned from together.
+const LEARN_EVERY: Duration = Duration::from_secs(20);
+
 #[derive(Clone)]
 pub struct Engine {
     pub db: Arc<Db>,
@@ -43,6 +54,7 @@ pub struct Engine {
     index: Arc<indexer::Ctl>,
     model: Arc<Model>,
     finder: Arc<Finder>,
+    learned: Arc<Mutex<Learned>>,
     index_again: Arc<Mutex<bool>>,
     connected: Arc<Mutex<BTreeSet<i64>>>,
     sample: bool,
@@ -76,6 +88,7 @@ impl Engine {
             thumbs: Arc::new(Thumbs::new(&db.home)),
             model: Arc::new(Model::new(&db.home, db.setting("meaning")?.as_deref() == Some("1"))),
             finder: Default::default(),
+            learned: Default::default(),
             db,
             busy: Default::default(),
             index: Arc::new(index),
@@ -144,7 +157,11 @@ impl Engine {
     }
 
     pub fn move_marked(&self, expected: i64, allow_last: bool, allow_shots: bool) -> Result<Value> {
-        self.alone(|w| mover::move_marked(&self.db, expected, allow_last, allow_shots, w))
+        self.alone(|w| {
+            // Once they are gone for good, nothing else shows that they were deleted.
+            taste::remember(&self.db)?;
+            mover::move_marked(&self.db, expected, allow_last, allow_shots, w)
+        })
     }
 
     pub fn restore(&self, items: Option<&[i64]>) -> Result<Value> {
@@ -351,7 +368,30 @@ impl Engine {
 
     fn analyze(&self, ctl: &indexer::Ctl) -> Result<()> {
         indexer::run(&self.db, &self.thumbs, ctl)?;
-        meaning::pass(&self.db, &self.thumbs, ctl, &self.model)
+        meaning::pass(&self.db, &self.thumbs, ctl, &self.model)?;
+        if self.model.ready() {
+            taste::learn(&self.db)?;
+        }
+        Ok(())
+    }
+
+    /// Learn from new choices, when nothing else is going on.
+    fn learn_soon(&self) -> Result<()> {
+        let idle = |x: &AtomicBool| !x.load(Ordering::SeqCst);
+        if !self.model.ready() || !idle(&self.index.paused) || !idle(&self.index.busy) || !idle(&self.index.running) {
+            return Ok(());
+        }
+        let mut last = self.learned.lock();
+        if last.at.is_some_and(|t| t.elapsed() < LEARN_EVERY) {
+            return Ok(());
+        }
+        let batch = self.db.read(|c| Ok(c.query_row("SELECT MAX(batch) FROM history", [], |r| r.get(0))?))?;
+        if last.batch != batch {
+            *last = Learned { batch, at: Some(Instant::now()) };
+            let db = self.db.clone();
+            std::thread::spawn(move || taste::learn(&db));
+        }
+        Ok(())
     }
 
     pub fn start_index(&self) {
@@ -420,6 +460,7 @@ impl Engine {
     /// Cheap enough to ask for every second. `rev` changes when anything else should be read again.
     pub fn pulse(&self) -> Result<Value> {
         self.finder.rest(Duration::from_secs(60));
+        self.learn_soon()?;
         let here = self.plugged_in()?;
         let came_back = {
             let mut last = self.connected.lock();

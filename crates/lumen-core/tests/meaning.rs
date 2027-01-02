@@ -135,3 +135,95 @@ fn speed(model: &Path, pics: &Path) {
     }
     println!("{:?} a phrase", t.elapsed() / 10);
 }
+
+mod taste {
+    use super::*;
+    use lumen_core::taste;
+
+    /// 260 photos of two kinds. The even ones look alike, and so do the odd ones.
+    fn library() -> (Fx, Engine, Vec<i64>) {
+        let fx = Fx::new();
+        for i in 0..260 {
+            std::fs::write(fx.drive.join(format!("{i:03}.jpg")), format!("photo {i}")).unwrap();
+        }
+        let e = fx.open();
+        let id = e.add_drive(&fx.drive, None).unwrap()["id"].as_i64().unwrap();
+        e.scan_blocking(id).unwrap();
+        let ids = e
+            .db
+            .tx(|c| {
+                c.execute("UPDATE files SET similar=NULL, shot=0", [])?;
+                let mut stmt = c.prepare("SELECT id, quick FROM files ORDER BY rel")?;
+                let rows: Vec<(i64, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+                for (i, (_, quick)) in rows.iter().enumerate() {
+                    let v: Vec<u8> = (0..512).map(|d| if d % 2 == i % 2 { 100 + (i * 7 + d) as u8 % 20 } else { 3 }).collect();
+                    c.execute("INSERT INTO meaning VALUES(?1,?2)", (quick, v))?;
+                }
+                Ok(rows.into_iter().map(|r| r.0).collect::<Vec<_>>())
+            })
+            .unwrap();
+        (fx, e, ids)
+    }
+
+    fn mark(e: &Engine, ids: impl Iterator<Item = i64>, what: &str) {
+        library::decide(&e.db, &ids.collect::<Vec<_>>(), Some(what), false).unwrap();
+    }
+
+    fn pile(e: &Engine) -> Vec<i64> {
+        taste::learn(&e.db).unwrap();
+        let mut out = ids(&library::grid(&e.db, "taste", &json!({}), "old").unwrap());
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn photos_like_deleted_ones_are_suggested_and_say_why() {
+        let (_fx, e, all) = library();
+        mark(&e, all[..160].iter().step_by(2).copied(), "delete");
+        mark(&e, all[..160].iter().skip(1).step_by(2).copied(), "keep");
+        assert!(pile(&e).is_empty(), "too few choices");
+        mark(&e, all[160..240].iter().step_by(2).copied(), "delete");
+        mark(&e, all[160..240].iter().skip(1).step_by(2).copied(), "keep");
+        let mut want: Vec<i64> = all[240..].iter().step_by(2).copied().collect();
+        want.sort();
+        assert_eq!(pile(&e), want);
+        assert_eq!(e.state().unwrap()["piles"]["taste"]["count"], 10);
+        let why = |id: i64| lumen_core::browse::item(&e.db, id).unwrap()["why"].clone();
+        assert_eq!((why(want[0]), why(all[241])), (json!("You deleted 10 of the 10 photos most like this"), Value::Null));
+
+        // People, favorites and albums stay out, whatever was deleted before.
+        let set = |id: i64, what: &str| e.db.with(|c| Ok(c.execute(&format!("UPDATE files SET {what} WHERE id={id}"), [])?)).unwrap();
+        set(want[0], "fav=1");
+        set(want[1], "albums='Trip'");
+        set(want[2], "labels='beach, child'");
+        assert_eq!(pile(&e), want[3..]);
+
+        // What was learned stays after the photos are gone, and a change of mind counts.
+        e.db.with(|c| Ok(c.execute("DELETE FROM files WHERE decision='delete'", [])?)).unwrap();
+        assert_eq!(pile(&e), want[3..]);
+        let count = |sql: &str| -> i64 { e.db.with(|c| Ok(c.query_row(sql, [], |r| r.get(0))?)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM choices"), 240);
+        library::undo(&e.db).unwrap();
+        assert!(pile(&e).contains(&want[3]));
+        assert_eq!(count("SELECT COUNT(*) FROM choices"), 200);
+    }
+
+    #[test]
+    fn choices_without_a_pattern_suggest_nothing() {
+        let (_fx, e, all) = library();
+        // Two in three of both kinds.
+        mark(&e, (0..240).filter(|i| i % 3 != 0).map(|i| all[i]), "delete");
+        mark(&e, (0..240).filter(|i| i % 3 == 0).map(|i| all[i]), "keep");
+        assert!(pile(&e).is_empty());
+    }
+
+    #[test]
+    fn extra_copies_and_similar_shots_teach_nothing() {
+        let (_fx, e, all) = library();
+        e.db.with(|c| Ok(c.execute("UPDATE files SET copies=2 WHERE id<=?1", [all[99]])? + c.execute("UPDATE files SET similar=1 WHERE id>?1", [all[99]])?)).unwrap();
+        mark(&e, all[..240].iter().step_by(2).copied(), "delete");
+        taste::remember(&e.db).unwrap();
+        let n: i64 = e.db.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM choices", [], |r| r.get(0))?)).unwrap();
+        assert_eq!(n, 0);
+    }
+}

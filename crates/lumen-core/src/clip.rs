@@ -113,7 +113,7 @@ pub fn halve(from: &Path, to: &Path) -> Result<()> {
 
 /// A table of numbers inside a longer list. `step` is the distance from one row to the next.
 #[derive(Clone, Copy)]
-struct Table<'a> {
+pub(crate) struct Table<'a> {
     data: &'a [f32],
     rows: usize,
     cols: usize,
@@ -122,12 +122,12 @@ struct Table<'a> {
 }
 
 impl<'a> Table<'a> {
-    fn new(data: &'a [f32], rows: usize, cols: usize, step: usize) -> Self {
+    pub(crate) fn new(data: &'a [f32], rows: usize, cols: usize, step: usize) -> Self {
         assert!(cols <= step && rows > 0 && data.len() >= (rows - 1) * step + cols);
         Self { data, rows, cols, step, turned: false }
     }
 
-    fn turned(self) -> Self {
+    pub(crate) fn turned(self) -> Self {
         Self { turned: !self.turned, ..self }
     }
 
@@ -137,7 +137,7 @@ impl<'a> Table<'a> {
 }
 
 /// `out = scale * a * b`, with rows of `out` `step` apart.
-fn multiply(scale: f32, a: Table, b: Table, out: &mut [f32], step: usize) {
+pub(crate) fn multiply(scale: f32, a: Table, b: Table, out: &mut [f32], step: usize) {
     let ((m, k), (k2, n)) = (a.shape(), b.shape());
     assert!(k == k2 && n <= step && out.len() >= (m - 1) * step + n);
     #[cfg(target_os = "macos")]

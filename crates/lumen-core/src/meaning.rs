@@ -53,9 +53,16 @@ pub fn pending(db: &Db, model: &Model) -> Result<i64> {
 }
 
 /// Whole numbers from -127 to 127. An eighth of the room, and the same photos are found.
-fn pack(v: &Vector) -> Vec<u8> {
+pub(crate) fn pack(v: &Vector) -> Vec<u8> {
     let top = v.iter().fold(1e-12f32, |m, x| m.max(x.abs()));
     v.iter().map(|x| (x / top * 127.0).round() as i8 as u8).collect()
+}
+
+/// The list again, at length one.
+pub(crate) fn unpack(packed: &[u8]) -> Option<Vector> {
+    let v: Vector = std::array::from_fn(|i| packed.get(i).map_or(0.0, |p| *p as i8 as f32));
+    let long = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    (packed.len() == DIM && long > 0.0).then(|| v.map(|x| x / long))
 }
 
 /// How close two lists are, from -1 to 1 when `q` has length one.
@@ -85,7 +92,7 @@ pub(crate) fn pass(db: &Db, thumbs: &Thumbs, ctl: &Ctl, model: &Model) -> Result
         return Ok(());
     }
     let todo: Vec<Todo> = db.tx(|c| {
-        c.execute("DELETE FROM meaning WHERE quick NOT IN (SELECT quick FROM files WHERE quick IS NOT NULL)", [])?;
+        c.execute("DELETE FROM meaning WHERE quick NOT IN (SELECT quick FROM files WHERE quick IS NOT NULL UNION SELECT quick FROM choices)", [])?;
         let mut stmt = c.prepare(&format!("SELECT quick, source, rel, kind FROM files WHERE {WANTED} AND {MISSING} ORDER BY taken DESC, id DESC"))?;
         let rows = stmt.query_map([], |r| Ok(Todo { quick: r.get(0)?, source: r.get(1)?, rel: r.get(2)?, kind: r.get(3)? }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
