@@ -94,8 +94,13 @@ export type Member = Omit<Item, "drive" | "connected" | "original" | "state" | "
   keeper: number;
   /** Why it is the one to keep, or what it does worse. */
   reason?: string | null;
+  /** How many of the people in it have their eyes closed. */
+  closed?: number;
 };
-export type Group = { key: string; items: Member[]; similar?: boolean };
+/** `faces` is how many people can be compared, or null while that isn't known. */
+export type Group = { key: string; items: Member[]; similar?: boolean; faces?: number | null };
+/** A row for each person, with their face in each photo, or null where it wasn't found. */
+export type Closeups = { rows: ({ n: number; closed: boolean } | null)[][]; unread: boolean };
 
 export type Drive = {
   id: number;
@@ -216,6 +221,7 @@ export const api = {
   item: (id: number) => call<Item>("item", { id }),
   groups: (similar: boolean, filter: Filter, sort: Sort, offset: number, limit: number) =>
     call<{ total: number; groups: Group[] }>("groups", { similar, filter, sort, offset, limit }),
+  closeups: (ids: number[]) => call<Closeups>("closeups", { ids }),
   folders: () => call<FolderMatch[]>("folders"),
   folderDetail: (source: number, dir: string, limit: number) =>
     call<FolderMatch & { pairs: FolderPair[] }>("folder_detail", { source, dir, limit }),
@@ -281,4 +287,6 @@ export const api = {
 /** A picture of a photo or video: 480 for grids, 2048 to look at, 4096 when zoomed in. */
 export const pic = (id: number, px: 480 | 2048 | 4096 = 480) => convertFileSrc(`${id}/${px}`, "lumen");
 export const facePic = (face: number) => convertFileSrc(`face/${face}`, "lumen");
+/** A face from `closeups`, cut from the whole photo. */
+export const closePic = (id: number, n: number) => convertFileSrc(`close/${id}-${n}`, "lumen");
 export const fileUrl = (path: string) => convertFileSrc(path);

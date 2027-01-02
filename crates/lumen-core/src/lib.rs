@@ -5,6 +5,7 @@ pub mod albums;
 mod awake;
 pub mod browse;
 pub mod clip;
+pub mod closeup;
 pub mod dates;
 pub mod db;
 pub mod decode;

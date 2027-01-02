@@ -685,16 +685,23 @@ pub(crate) fn whereabouts(db: &Db, face: i64) -> Result<Option<(i64, [f64; 4])>>
 
 /// Save a square picture of a face, cut from the photo it is in.
 pub(crate) fn portrait(photo: &std::path::Path, place: [f64; 4], to: &std::path::Path) -> Option<()> {
-    const SIDE: u32 = 240;
-    let img = decode_rgb(photo, 2048)?;
+    write_jpeg(to, &cut(&decode_rgb(photo, 2048)?, place, 240, 240)?, 85).ok()
+}
+
+/// The square around a face, made to have from `least` to `most` pixels on a side.
+pub(crate) fn cut(img: &RgbImage, place: [f64; 4], least: u32, most: u32) -> Option<RgbImage> {
     let (w, h) = (f64::from(img.width), f64::from(img.height));
     let [x, y, fw, fh] = [place[0] * w, place[1] * h, place[2] * w, place[3] * h];
     // Some hair and chin around the face, but never more than the photo has.
     let side = (fw.max(fh) * 1.6).min(w).min(h).max(1.0);
     let left = (x + fw / 2.0 - side / 2.0).clamp(0.0, w - side);
     let top = (y + fh * 0.45 - side / 2.0).clamp(0.0, h - side);
-    let whole = image::RgbImage::from_raw(img.width, img.height, img.pixels)?;
-    let cut = image::imageops::crop_imm(&whole, left as u32, top as u32, side as u32, side as u32).to_image();
-    let small = image::imageops::resize(&cut, SIDE, SIDE, image::imageops::FilterType::Triangle);
-    write_jpeg(to, &RgbImage { width: SIDE, height: SIDE, pixels: small.into_raw() }, 85).ok()
+    let (left, top, side) = (left as usize, top as usize, side as u32);
+    let wide = img.width as usize;
+    let lines = (top..top + side as usize).map(|y| (y * wide + left) * 3);
+    let pixels: Vec<u8> = lines.flat_map(|i| &img.pixels[i..i + side as usize * 3]).copied().collect();
+    let part = image::RgbImage::from_raw(side, side, pixels)?;
+    let to = side.clamp(least, most);
+    let small = image::imageops::resize(&part, to, to, image::imageops::FilterType::Triangle);
+    Some(RgbImage { width: to, height: to, pixels: small.into_raw() })
 }

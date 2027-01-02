@@ -9,7 +9,7 @@
 ## Features
 
 - **Duplicates:** finds exact copies, on one drive or across several
-- **Similar photos:** groups near-identical shots and picks the best one to keep
+- **Similar photos:** groups near-identical shots, picks the best one to keep, and compares faces side by side
 - **Similar videos:** finds the same recording saved again, such as a smaller copy from a chat app
 - **Live photos:** removes the clip and keeps the photo
 - **Screenshots:** collects them in one place

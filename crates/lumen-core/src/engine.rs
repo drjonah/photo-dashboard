@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::albums;
 use crate::browse;
+use crate::closeup;
 use crate::db::Db;
 use crate::drives;
 use crate::error::{Error, Result};
@@ -382,6 +383,7 @@ impl Engine {
 
     fn analyze(&self, ctl: &indexer::Ctl) -> Result<()> {
         indexer::run(&self.db, &self.thumbs, ctl)?;
+        closeup::pass(&self.db, &self.thumbs, ctl)?;
         films::pass(&self.db, ctl)?;
         people::pass(&self.db, &self.thumbs, ctl, &self.faces)?;
         meaning::pass(&self.db, &self.thumbs, ctl, &self.model)?;
@@ -632,7 +634,7 @@ impl Engine {
             "favorites": favorites,
             "trips": trips,
             "people": people::count(&self.db)?,
-            "analysis_left": indexer::pending(&self.db)?.max(films::pending(&self.db)?).max(meaning::pending(&self.db, &self.model)?).max(people::pending(&self.db, &self.faces)?),
+            "analysis_left": indexer::pending(&self.db)?.max(films::pending(&self.db)?).max(meaning::pending(&self.db, &self.model)?).max(people::pending(&self.db, &self.faces)?).max(closeup::pending(&self.db)?),
             "sample": self.sample,
         }))
     }

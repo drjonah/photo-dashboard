@@ -4,7 +4,7 @@
 mod phone;
 
 use lumen_core::engine::Engine;
-use lumen_core::{albums, browse, default_home, events, export, library, mover, people, sample};
+use lumen_core::{albums, browse, closeup, default_home, events, export, library, mover, people, sample};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -87,6 +87,12 @@ async fn item(app: State<'_, Opened>, id: i64) -> Answer {
 #[tauri::command]
 async fn groups(app: State<'_, Opened>, similar: bool, filter: Option<Value>, sort: String, offset: i64, limit: i64) -> Answer {
     go(app, move |e| library::groups_filtered(&e.db, similar, &or_empty(filter), &sort, offset, limit)).await
+}
+
+/// The faces in similar photos, lined up so that each row is one person.
+#[tauri::command]
+async fn closeups(app: State<'_, Opened>, ids: Vec<i64>) -> Answer {
+    go(app, move |e| closeup::compare(&e.db, &e.thumbs, &ids)).await
 }
 
 #[tauri::command]
@@ -401,13 +407,16 @@ async fn people_hide(app: State<'_, Opened>, id: i64, on: bool) -> Answer {
 
 // ---- pictures ----
 
-/// `/<photo>/<size>` or `/face/<face>` as a JPEG. Pictures of unplugged drives come from the ones kept earlier.
+/// `/<photo>/<size>`, `/face/<face>` or `/close/<photo>-<face>` as a JPEG. Pictures of unplugged drives come from the ones kept earlier.
 pub fn picture(app: &Opened, path: &str) -> Option<Vec<u8>> {
     let mut parts = path.trim_start_matches('/').split('/');
     let (what, which) = (parts.next()?, parts.next()?);
     let engine = app.wait().as_ref().ok()?;
     let file = if what == "face" {
         engine.face_path(which.parse().ok()?)
+    } else if what == "close" {
+        let (id, n) = which.split_once('-')?;
+        closeup::path(&engine.db, &engine.thumbs, id.parse().ok()?, n.parse().ok()?)
     } else {
         let id = what.parse().ok()?;
         let px: u32 = which.parse().ok().filter(|px| [480, 2048, 4096].contains(px))?;
@@ -447,7 +456,7 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            pulse, state, grid, peek, looks_like, facets, months, item, groups, folders, folder_detail, points, extent, staging, log, trips, original,
+            pulse, state, grid, peek, looks_like, facets, months, item, groups, closeups, folders, folder_detail, points, extent, staging, log, trips, original,
             decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, restore, delete_staged, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
             index_pause, use_meaning, settings, change_settings, clear_previews, reveal_home, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,

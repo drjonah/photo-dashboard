@@ -54,6 +54,12 @@ To test People with the real model, point to a copy of it. It has to tell apart 
 LUMEN_FACES=<face_recognition_sface_2021dec.onnx> cargo test --release -p lumen-core --test people_mac -- --nocapture
 ```
 
+To see how far eyes are open in a folder of JPEGs, as macOS finds them:
+
+```
+LUMEN_EYES=<folder> cargo test --release -p lumen-core --test closeup_mac -- --nocapture
+```
+
 `cargo run --release -p lumen-core --example speed` times every page on a library of 100,000 made-up entries.
 
 ## More

@@ -576,6 +576,7 @@ pub fn build(dir: &Path) -> Result<[(PathBuf, &'static str); 3]> {
         copy(&s.path, &old.join("Misc").join(s.path.file_name().unwrap_or_default()))?;
     }
     portraits(&main.join("Photos/People"))?;
+    together(&main.join("Photos/People"))?;
     // Real photos from the repository, when it is there, so search by content can be tried.
     let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../photocleanup/sample_media");
     for (name, as_name, day, at) in [
@@ -621,6 +622,23 @@ fn portraits(to: &Path) -> Result<()> {
             let day = NaiveDate::from_ymd_opt(2024, 1 + 2 * i as u32, 3 + 5 * n as u32).unwrap();
             add_exif(&at, "iPhone 13 Pro", day.and_hms_opt(11 + n as u32, 5 * i as u32, 0).unwrap(), Some(HOME))?;
         }
+    }
+    Ok(())
+}
+
+/// Three shots of three people, and someone blinks in two of them.
+const TOGETHER: [&[u8]; 3] = [
+    include_bytes!("../data/together/together-1.jpg"),
+    include_bytes!("../data/together/together-2.jpg"),
+    include_bytes!("../data/together/together-3.jpg"),
+];
+
+fn together(to: &Path) -> Result<()> {
+    for (i, photo) in TOGETHER.iter().enumerate() {
+        let at = to.join(format!("IMG_{}.JPG", 7051 + i));
+        fs::write(&at, photo)?;
+        let day = NaiveDate::from_ymd_opt(2024, 8, 17).unwrap();
+        add_exif(&at, "iPhone 13 Pro", day.and_hms_opt(16, 20, 4 + 2 * i as u32).unwrap(), Some(HOME))?;
     }
     Ok(())
 }

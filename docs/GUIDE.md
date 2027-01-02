@@ -30,6 +30,8 @@ All changes to files on drives are in [`mover.rs`](../crates/lumen-core/src/move
 
 Of similar photos, Lumen picks the one to keep by picture quality, clear faces and sharpness, as measured by macOS 15 or later. Suggested holds photos that look weak or only practical. It never stages anything by itself, and it leaves out favorites, album photos and photos where it sees people. Each suggestion says what it is based on.
 
+**Compare faces** on the Similar page shows everyone's face side by side, a row for each person, and points out closed eyes. It finds faces with the Mac's own face detection and needs no download. Closed eyes don't change which photo is suggested.
+
 Similar also groups videos that are the same recording saved again, such as one sent through a chat app. It compares five frames of videos that are equally long, so a shortened version or another take isn't found.
 
 Live photos lists the clips that belong to photos. Staging a clip removes only the clip, from every copy of that photo, and leaves a normal still photo. A clip and its photo both have to say when they were taken, and it has to be the same moment, because a video from another camera can have the same name.

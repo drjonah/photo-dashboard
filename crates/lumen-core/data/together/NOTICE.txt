@@ -1,0 +1,6 @@
+Three shots of three people who do not exist, for the sample library and the tests. In the second
+one the person in the middle has closed eyes, and in the third both of the others do.
+
+Put together from Synthetic Identity Faces by willalexm, licensed under Creative Commons Attribution 4.0:
+https://huggingface.co/datasets/willalexm/synthetic-identity-faces
+https://creativecommons.org/licenses/by/4.0/
