@@ -171,7 +171,7 @@ mod taste {
 
     fn pile(e: &Engine) -> Vec<i64> {
         taste::learn(&e.db).unwrap();
-        let mut out = ids(&library::grid(&e.db, "taste", &json!({}), "old").unwrap());
+        let mut out = ids(&library::grid(&e.db, "ideas", &json!({}), "old").unwrap());
         out.sort();
         out
     }
@@ -187,7 +187,7 @@ mod taste {
         let mut want: Vec<i64> = all[240..].iter().step_by(2).copied().collect();
         want.sort();
         assert_eq!(pile(&e), want);
-        assert_eq!(e.state().unwrap()["piles"]["taste"]["count"], 10);
+        assert_eq!(e.state().unwrap()["piles"]["ideas"]["count"], 10);
         let why = |id: i64| lumen_core::browse::item(&e.db, id).unwrap()["why"].clone();
         assert_eq!((why(want[0]), why(all[241])), (json!("You deleted 10 of the 10 photos most like this"), Value::Null));
 

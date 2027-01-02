@@ -57,6 +57,7 @@ function Current({ r }: { r: Route }) {
     case "dup": return <Groups key="dup" similar={false} />;
     case "sim": return <Groups key="sim" similar />;
     case "shot": return <Photos key="shot" page="shot" pile="shot" one title="Screenshots" empty={<Empty icon="screen" title="No screenshots left" />} />;
+    case "ideas": return <Photos key="ideas" page="ideas" pile="ideas" one title="Suggested" empty={<Empty icon="idea" title="Nothing to suggest">Lumen suggests photos that look weak or only practical, and learns from what you delete.</Empty>} />;
     case "rest": return <Photos key="rest" page="rest" pile="rest" one title="Everything else" empty={<Empty icon="rest" title="Nothing left to go through" />} />;
     case "trash": return <Trash />;
     case "drives": return <Drives />;
@@ -95,6 +96,7 @@ function Sidebar({ at }: { at: Route }) {
         {link("dup", "copies", "Duplicates", s.piles.dup.count)}
         {link("sim", "similar", "Similar", s.piles.sim.count)}
         {link("shot", "screen", "Screenshots", s.piles.shot.count)}
+        {link("ideas", "idea", "Suggested", s.piles.ideas.count)}
         {link("rest", "rest", "Everything else", s.piles.rest.count)}
         {link("trash", "trash", "To Delete", s.piles.marked.count + s.trash.count)}
         <h2 />

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, type Filter } from "../api";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { api, type Filter, type Grid } from "../api";
 import { FilterBar, SearchBox } from "../Filters";
 import { num } from "../format";
 import { PhotoGrid } from "../Grid";
+import { withAlso } from "../layout";
 import { Page, sum } from "../Page";
-import { act, decide, favorite, go, state, useAsk, usePref, useStore, useView } from "../store";
+import { act, decide, favorite, go, pulse, state, useAsk, usePref, useStore, useView } from "../store";
 import { Empty, Icon, IconButton, Segments } from "../ui";
 import { AlbumMenu, copyOut } from "../Viewer";
 import { One } from "./One";
@@ -22,7 +23,15 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
   const [mode, setMode] = usePref<"all" | "one">(`mode-${page}`, "all");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const filter = { ...view.filter, ...base };
-  const grid = useAsk(() => api.grid(pile, filter, view.sort), [page, pile, filter, view.sort]);
+  const asked = JSON.stringify([pile, filter]);
+  const tag = (grid: Grid) => ({ asked, grid });
+  const exact = useAsk(() => api.grid(pile, filter, view.sort).then(tag), [page, asked, view.sort]);
+  // Photos that fit the words without being labelled with them come after the ones that are.
+  const meaning = useStore(pulse)?.meaning;
+  const smart = !!view.filter.q && !!meaning?.ready;
+  const also = useAsk(() => api.looksLike(pile, filter).then(tag), [page, asked, smart], !smart);
+  const more = smart && also?.asked === exact?.asked && also?.grid.ids.length ? also.grid : undefined;
+  const grid = useMemo(() => (exact && more ? withAlso(exact.grid, more) : exact?.grid), [exact, more]);
   const drives = useStore(state)?.drives;
   const narrowed = Object.keys(view.filter).length > 0;
 
@@ -39,12 +48,15 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
     if (!grid) return <div className="fill" />;
     if (!grid.ids.length) {
       if (narrowed) {
-        return <Empty icon="search" title="Nothing matches"><button className="btn" onClick={() => setView({ filter: {} })}>Clear filters</button></Empty>;
+        return <Empty icon="search" title="Nothing matches">
+          {view.filter.q && meaning && !meaning.on && <p>Lumen can also search by what a photo looks like. <button className="link" onClick={() => go("drives")}>Turn it on in Drives</button></p>}
+          <button className="btn" onClick={() => setView({ filter: {} })}>Clear filters</button>
+        </Empty>;
       }
       return <>{empty}</>;
     }
     if (one && mode === "one") return <One ids={grid.ids} />;
-    return <PhotoGrid key={page} grid={grid} page={`${page}?${JSON.stringify(view)}`} size={size} byDay={view.sort !== "big"} selected={selected} onSelect={setSelected} next={one} />;
+    return <PhotoGrid key={page} grid={grid} page={`${page}?${JSON.stringify(view)}`} size={size} byDay={view.sort !== "big" || !!more} selected={selected} onSelect={setSelected} next={one} />;
   };
   if (drives && !drives.length) {
     return (

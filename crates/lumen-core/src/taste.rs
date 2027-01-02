@@ -8,7 +8,7 @@ use crate::clip::{multiply, Table, DIM};
 use crate::db::Db;
 use crate::error::Result;
 use crate::library::ITEM;
-use crate::{meaning, recommend};
+use crate::meaning;
 
 /// `choices` is kept by content and outlives the photo, because deleting a photo is the clearest
 /// choice there is. `taste` holds how many of the photos most like one were deleted.
@@ -33,11 +33,6 @@ const TRIED: usize = 10;
 /// Only the latest choices count, so it follows a change of mind and stays quick.
 const LATEST: usize = 4000;
 const AT_ONCE: usize = 1024;
-
-/// Photos that look like ones deleted before.
-pub fn pile_sql() -> String {
-    format!("kind='photo' AND {} AND quick IN (SELECT quick FROM taste)", recommend::spare_sql())
-}
 
 pub fn reason(c: &Connection, quick: &str) -> Result<Option<String>> {
     use rusqlite::OptionalExtension;

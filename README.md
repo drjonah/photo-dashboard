@@ -21,7 +21,7 @@ Before pointing Lumen at a real drive, copy a few photos to a folder and try tha
 ## How it works
 
 1. **Scan.** Reads the photos and videos in the folders you add. Scanning never changes a file. A later scan reads only what is new or changed.
-2. **Review.** Duplicates, Similar, Screenshots, and Everything else. Mark what should go.
+2. **Review.** Duplicates, Similar, Screenshots, Suggested, and Everything else. Mark what should go.
 3. **Move.** Marked files move to `To Delete (Photo Cleanup)` on their own drive, and can be put back from there.
 4. **Delete.** Only what is in To Delete can be deleted for good, and only after you confirm the total.
 
@@ -42,7 +42,11 @@ All changes to files are in [`mover.rs`](crates/lumen-core/src/mover.rs).
 
 ## Finding photos
 
+Of similar photos, Lumen picks the one to keep by picture quality, clear faces and sharpness, as measured by macOS 15 or later. Suggested holds photos that look weak or only practical. It never marks anything by itself, and it leaves out favorites, album photos and photos where it sees people. Each suggestion says what it is based on.
+
 Search understands file names, folders, cameras, places, dates, what is in the picture, and text in it: `beach`, `tokyo april 2024`, `receipt`. Filters, the map, trips, favorites, albums and On this day use the same index.
+
+Search by description finds `a dog on the beach` by what photos look like. It is off until you turn it on under Drives. It then downloads a 606 MB model from Hugging Face once ([CLIP ViT-B/32 by LAION](https://huggingface.co/laion/CLIP-ViT-B-32-DataComp.XL-s13B-b90K), MIT license) and keeps 300 MB of it. Nothing about your photos is sent. With it on, Suggested also learns from what you keep and delete, once there are at least 200 choices and it has proved right on them. To keep learning from photos that are gone, it keeps a list of 512 numbers for each, never the picture.
 
 The map is drawn on this computer. Its optional street view loads tiles from openfreemap.org, and is off until you turn it on.
 
@@ -82,6 +86,12 @@ To go through the real window with made-up photos, give it a new folder whose na
 ```
 npm --prefix app run build
 cargo run -p lumen --example window --features tauri/custom-protocol -- /tmp/lumen-window-test
+```
+
+The model itself is tested when you point to a copy of it and a folder of JPEGs. The first search has to find something.
+
+```
+LUMEN_MODEL=<folder> LUMEN_PICS=<folder> LUMEN_SEARCH="a dog|a red car" cargo test --release -p lumen-core --test meaning -- --nocapture
 ```
 
 `cargo run --release -p lumen-core --example speed` times every page on a library of 100,000 made-up entries.

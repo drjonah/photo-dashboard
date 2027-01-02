@@ -171,9 +171,15 @@ fn the_dull_pile_leaves_out_people_favorites_and_albums() {
     fx.score(ids[6], Quality { people: 1, ..q(-0.9, 1.0) });
     fx.score(ids[7], q(-0.9, 1.0));
     fx.set(ids[7], "labels='beach, child, sky'");
-    assert_eq!((fx.pile("dull"), fx.pile("rest")), (2, 8));
-    let got = library::grid(&fx.engine.db, "dull", &json!({}), "weak").unwrap();
-    assert_eq!(got["ids"], json!([ids[1], ids[0]]), "weakest first");
+    assert_eq!((fx.pile("ideas"), fx.pile("rest")), (2, 8));
+    let got = library::grid(&fx.engine.db, "ideas", &json!({}), "old").unwrap();
+    let mut got: Vec<i64> = got["ids"].as_array().unwrap().iter().map(|i| i.as_i64().unwrap()).collect();
+    got.sort();
+    let mut want = vec![ids[0], ids[1]];
+    want.sort();
+    assert_eq!(got, want);
+    let why = |id: i64| lumen_core::browse::item(&fx.engine.db, id).unwrap()["why"].clone();
+    assert_eq!((why(ids[0]), why(ids[1]), why(ids[2])), (json!("Looks practical, not like a memory"), json!("Low picture quality"), Value::Null));
     assert!(fx.drive.join("0.jpg").exists());
     assert_eq!(fx.pile("marked"), 0, "nothing is marked by itself");
 }

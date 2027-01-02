@@ -35,9 +35,8 @@ pub fn pile_pred(pile: &str) -> Option<String> {
         "sim" => format!("is_extra=0 AND {alike}"),
         "shot" => "is_extra=0 AND shot=1".into(),
         "rest" => format!("is_extra=0 AND shot=0 AND NOT ({alike})"),
-        // The next two are parts of "rest", not piles beside it.
-        "dull" => format!("is_extra=0 AND shot=0 AND NOT ({alike}) AND {}", crate::recommend::dull_sql()),
-        "taste" => format!("is_extra=0 AND shot=0 AND NOT ({alike}) AND {}", crate::taste::pile_sql()),
+        // What is suggested is a part of "rest", not a pile beside it.
+        "ideas" => format!("is_extra=0 AND shot=0 AND {} AND NOT ({alike})", crate::recommend::ideas_sql()),
         _ => return None,
     })
 }
@@ -619,7 +618,7 @@ fn by_ids(c: &Connection, ids: &[i64]) -> Result<Vec<FileRow>> {
 pub fn counts(db: &Db) -> Result<Value> {
     db.read(|c| {
         let mut out = serde_json::Map::new();
-        for p in ["dup", "sim", "shot", "rest", "dull", "taste"] {
+        for p in ["dup", "sim", "shot", "rest", "ideas"] {
             let pred = pile_pred(p).unwrap();
             let sql = format!("SELECT COUNT(*), COALESCE(SUM(item_size),0) FROM files WHERE {OPEN} AND {pred}");
             let (n, b): (i64, i64) = c.query_row(&sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -749,7 +748,6 @@ fn sort_sql(sort: &str) -> &'static str {
     match sort {
         "new" => "taken DESC, id DESC",
         "old" => "taken, id",
-        "weak" => "(SELECT s.score FROM scores s WHERE s.file=files.id) IS NULL, (SELECT s.score FROM scores s WHERE s.file=files.id), id",
         _ => "item_size DESC, id",
     }
 }

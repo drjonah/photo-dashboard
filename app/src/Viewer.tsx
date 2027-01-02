@@ -187,6 +187,7 @@ function Details({ item, names }: { item: Item; names?: { id: number }[] }) {
       <p className="muted">
         {[kind(item), item.width && `${item.width} × ${item.height}`, item.kind === "photo" && mp >= 1 && `${mp.toFixed(mp < 10 ? 1 : 0)} MP`, item.duration && item.kind === "video" && seconds(item.duration), bytes(item.size)].filter(Boolean).join(" · ")}
       </p>
+      {item.why && <p className="why"><Icon name="idea" size={15} />{item.why}</p>}
       <dl>
         {d && <><dt>Taken</dt><dd><button className="link" onClick={() => jump("library", { from: ymd, to: ymd })}>{d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</button><br />{clock(item.taken)}</dd></>}
         {item.city && <><dt>Place</dt><dd><button className="link" onClick={() => jump("library", { city: item.city! })}>{place(item)}</button></dd></>}

@@ -39,37 +39,30 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS scores(
   people INTEGER NOT NULL DEFAULT 0, faces INTEGER NOT NULL DEFAULT 0, face REAL, sharp REAL);
 CREATE INDEX IF NOT EXISTS s_quick ON scores(quick);";
 
-/// Photos without people that aren't a favorite or in an album. Only these are suggested, because
-/// nothing measured can tell what a picture means to someone.
-pub fn spare_sql() -> String {
+/// Photos that are weak, only practical, or like ones deleted before. People, favorites and album
+/// photos are left out, because nothing measured can tell what a picture means to someone.
+pub fn ideas_sql() -> String {
     // Two ways of noticing people, because either one can miss someone.
     let labels: String = PEOPLE.iter().map(|w| format!(" AND instr(', '||ifnull(labels,'')||',', ', {w},')=0")).collect();
     format!(
-        "fav=0 AND albums=''{labels} AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.file=files.id AND s.quick=files.quick AND (s.faces>0 OR s.people>0))"
-    )
-}
-
-/// Photos that are weak or only practical.
-pub fn dull_sql() -> String {
-    format!(
-        "kind='photo' AND {} AND id IN (SELECT s.file FROM scores s WHERE s.quick=files.quick AND (s.utility=1 OR s.score<={WEAK}))",
-        spare_sql()
+        "kind='photo' AND (id IN (SELECT file FROM scores WHERE utility=1 OR score<={WEAK}) OR quick IN (SELECT quick FROM taste))
+         AND fav=0 AND albums=''{labels}
+         AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.file=files.id AND s.quick=files.quick AND (s.faces>0 OR s.people>0))
+         AND (quick IN (SELECT quick FROM taste) OR EXISTS (SELECT 1 FROM scores s WHERE s.file=files.id AND s.quick=files.quick))"
     )
 }
 
 /// Why a photo is suggested, when it is.
 pub fn why(c: &Connection, id: i64, quick: &str) -> Result<Option<String>> {
-    let is = |pile: &str| -> Result<bool> {
-        let sql = format!("SELECT EXISTS(SELECT 1 FROM files WHERE id=?1 AND {} AND {})", library::OPEN, library::pile_pred(pile).unwrap_or_default());
-        Ok(c.query_row(&sql, [id], |r| r.get(0))?)
-    };
-    if is("taste")? {
-        return taste::reason(c, quick);
+    let suggested = format!("SELECT EXISTS(SELECT 1 FROM files WHERE id=?1 AND {} AND {})", library::OPEN, library::pile_pred("ideas").unwrap_or_default());
+    if !c.query_row(&suggested, [id], |r| r.get::<_, bool>(0))? {
+        return Ok(None);
     }
-    if is("dull")? {
-        return Ok(known(c, quick)?.and_then(|q| dull_reason(&q)).map(str::to_string));
-    }
-    Ok(None)
+    // The person's own choices say more than a score does.
+    Ok(match taste::reason(c, quick)? {
+        Some(learned) => Some(learned),
+        None => known(c, quick)?.and_then(|q| dull_reason(&q)).map(str::to_string),
+    })
 }
 
 pub fn save(c: &Connection, file: i64, quick: &str, q: &Quality) -> Result<()> {

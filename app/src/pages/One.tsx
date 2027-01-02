@@ -78,6 +78,7 @@ export function One({ ids }: { ids: number[] }) {
       <div className="one-line">
         <b>{item?.taken ? `${short(item.taken)}, ${clock(item.taken)}` : item ? "No date" : ""}</b>
         {item && <span>{[place(item), item.camera, bytes(item.size), item.drive, item.copies > 1 ? `${item.copies} copies` : "Only copy"].filter(Boolean).join(" · ")}</span>}
+        {item?.why && <span className="why">{item.why}</span>}
       </div>
       <div className="one-keys">
         <IconButton icon="undo" label="Back (Z)" onClick={back} disabled={!done.current.length} />
