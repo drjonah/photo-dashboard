@@ -13,6 +13,7 @@
 - **Similar videos:** finds the same recording saved again, such as a smaller copy from a chat app
 - **Live photos:** removes the clip and keeps the photo
 - **Screenshots:** collects them in one place
+- **Month by month:** goes through the rest, with a count of what is left
 - **Search:** by place, date, camera, or what is in the picture
 - **People:** groups photos by face (optional, 39 MB download)
 - **Map and trips:** shows where photos were taken

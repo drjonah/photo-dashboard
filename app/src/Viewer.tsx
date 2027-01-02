@@ -78,7 +78,7 @@ function Open({ ids, at, next, same }: Viewing) {
     if (i < 0 || i >= ids.length) return;
     look(ids, i, next, same);
   };
-  const choose = async (to: "keep" | "delete") => {
+  const choose = async (to: "keep" | "delete" | "later") => {
     if (!item || item.state === "trashed") return;
     if (to === "delete" && item.protected) return say("This photo is in a protected folder", "bad");
     const off = item.decision === to;
@@ -99,6 +99,7 @@ function Open({ ids, at, next, same }: Viewing) {
       case " ": item?.kind === "video" || item?.live ? setPlaying(!playing) : close(); return true;
       case "d": case "Backspace": case "Delete": choose("delete"); return true;
       case "k": choose("keep"); return true;
+      case "l": if (!item?.clip) choose("later"); return true;
       case "f": if (item && !item.clip) favorite([id], !item.fav); return true;
       case "i": setInfo(!info); return true;
       case "z": undo(); return true;
@@ -123,6 +124,7 @@ function Open({ ids, at, next, same }: Viewing) {
             ) : (
               <>
                 <button className={`btn keep${item.decision === "keep" ? " on" : ""}`} onClick={() => choose("keep")} title="Keep (K)"><Icon name="check" size={15} />{item.decision === "keep" ? "Kept" : item.clip ? "Keep clip" : "Keep"}</button>
+                {!item.clip && (next || item.decision === "later") && <button className={`btn${item.decision === "later" ? " on" : ""}`} onClick={() => choose("later")} title={item.decision === "later" ? "Put back (L)" : "Decide later (L)"}><Icon name="later" size={15} />Later</button>}
                 <button className={`btn del${item.decision === "delete" ? " on" : ""}`} disabled={!!item.protected} onClick={() => choose("delete")} title={item.protected ? "In a protected folder" : "Stage for deletion (D)"}><Icon name="trash" size={15} />{item.decision === "delete" ? "Staged" : item.clip ? "Stage clip" : "Stage"}</button>
               </>
             )}

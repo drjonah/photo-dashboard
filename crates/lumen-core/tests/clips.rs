@@ -108,6 +108,7 @@ fn staging_a_clip_survives_a_scan_and_can_be_undone() {
     fx.mark(clip);
     library::decide(&fx.engine.db, &[clip], None, false).unwrap();
     assert_eq!(fx.pile("live"), [clip]);
+    assert_eq!(library::decide(&fx.engine.db, &[clip], Some("later"), false).unwrap(), 0, "it would be in no list");
     library::decide(&fx.engine.db, &[clip], Some("keep"), false).unwrap();
     assert!(fx.pile("live").is_empty() && fx.totals() == (0, 0, 0), "a clip that is kept isn't offered again");
 }

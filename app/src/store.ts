@@ -187,7 +187,7 @@ export const lastSeen = store<number | null>(null);
 
 /** On the page for live photos, only their clips are decided on. */
 export const noun = () => (route.get().page === "live" ? "clip" : "photo");
-const words = { delete: "staged", keep: "kept" };
+const words = { delete: "staged", keep: "kept", later: "put aside for later" };
 export const decide = (ids: number[], to: Decision) =>
   act(
     () => api.decide(ids, to),

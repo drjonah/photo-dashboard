@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ALIKE, CLIP, COPIES, FAV, KEPT, LIVE, MARKED, PROTECTED, VIDEO, pic, type Grid } from "./api";
 import { day, month, num, seconds } from "./format";
 import { ALSO, layOut, lower, type Head } from "./layout";
-import { decide, favorite, lastSeen, look, viewing } from "./store";
+import { decide, favorite, lastSeen, look, noun, viewing } from "./store";
 import { Icon, useKeys, useSize } from "./ui";
 
 /** Where each page was scrolled to, so that coming back lands in the same spot. */
@@ -197,6 +197,9 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
         return true;
       case "k":
         if (ids.length) decide(ids, "keep").then(() => onSelect(new Set()));
+        return true;
+      case "l":
+        if (ids.length && noun() !== "clip") decide(ids, "later").then(() => onSelect(new Set()));
         return true;
       case "f":
         if (ids.length) favorite(ids, !ids.every((id) => grid.flags[grid.ids.indexOf(id)] & FAV));

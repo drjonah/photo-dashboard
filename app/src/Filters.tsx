@@ -44,7 +44,7 @@ export function FilterBar({ pile, base = {}, view, onView, sortable = true }: { 
           <MenuItem key={k} on={f.kind === k} onClick={() => (set({ kind: f.kind === k ? undefined : k }), close())}>{kinds[k]}</MenuItem>
         ))}
       </Menu>}
-      <Menu on={!!(f.from || f.to)} label={label(year ?? (f.from || f.to ? "Dates" : "Date"), !!(f.from || f.to), { from: undefined, to: undefined })}>
+      {(base.month === undefined || f.from || f.to) && <Menu on={!!(f.from || f.to)} label={label(year ?? (f.from || f.to ? "Dates" : "Date"), !!(f.from || f.to), { from: undefined, to: undefined })}>
         {(close) => (
           <>
             <div className="menu-dates">
@@ -58,7 +58,7 @@ export function FilterBar({ pile, base = {}, view, onView, sortable = true }: { 
             </div>
           </>
         )}
-      </Menu>
+      </Menu>}
       <Menu on={!!(f.city || f.place)} label={label(f.city ?? (f.place === "yes" ? "With a place" : f.place === "no" ? "Without a place" : "Place"), !!(f.city || f.place), { city: undefined, place: undefined })}>
         {(close) => (
           <div className="menu-scroll">

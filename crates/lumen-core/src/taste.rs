@@ -44,11 +44,11 @@ pub fn reason(c: &Connection, quick: &str) -> Result<Option<String>> {
 /// of several similar shots, only says that one of them was enough.
 pub fn remember(db: &Db) -> Result<()> {
     db.tx(|c| {
-        c.execute(&format!("DELETE FROM choices WHERE quick IN (SELECT quick FROM files WHERE {ITEM} AND decision IS NULL)"), [])?;
+        c.execute(&format!("DELETE FROM choices WHERE quick IN (SELECT quick FROM files WHERE {ITEM} AND (decision IS NULL OR decision='later'))"), [])?;
         c.execute(
             &format!(
                 "INSERT INTO choices(quick, gone) SELECT quick, MAX(decision='delete') FROM files
-                 WHERE {ITEM} AND kind='photo' AND quick IS NOT NULL AND decision IS NOT NULL AND copies=1 AND shot=0
+                 WHERE {ITEM} AND kind='photo' AND quick IS NOT NULL AND decision IN ('keep','delete') AND copies=1 AND shot=0
                    AND (decision='keep' OR similar IS NULL)
                  GROUP BY quick
                  ON CONFLICT(quick) DO UPDATE SET gone=excluded.gone WHERE gone!=excluded.gone"
