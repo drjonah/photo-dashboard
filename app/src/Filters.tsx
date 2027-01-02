@@ -94,7 +94,7 @@ export function FilterBar({ pile, base = {}, view, onView, sortable = true }: { 
       {f.box && <button className="chip on" onClick={() => set({ box: undefined })}>Area on the map <span className="chip-x"><Icon name="close" size={12} /></span></button>}
       {on > 1 && <button className="link" onClick={() => onView({ filter: f.q ? { q: f.q } : {} })}>Clear all</button>}
       <span className="grow" />
-      {sortable && <Menu align="right" className="chip quiet" label={<>{sorts[view.sort]}<Icon name="down" size={12} /></>}>
+      {sortable && <Menu align="right" className="chip quiet sort" title={sorts[view.sort]} label={<><Icon name="sort" size={15} /><span>{sorts[view.sort]}</span><Icon name="down" size={12} /></>}>
         {(close) => (Object.keys(sorts) as Sort[]).map((s) => <MenuItem key={s} on={view.sort === s} onClick={() => (onView({ sort: s }), close())}>{sorts[s]}</MenuItem>)}
       </Menu>}
     </div>
