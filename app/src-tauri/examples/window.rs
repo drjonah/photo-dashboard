@@ -30,7 +30,8 @@ fn main() {
         loop {
             std::thread::sleep(Duration::from_millis(500));
             let send = send.clone();
-            let _ = window.eval_with_callback("JSON.stringify(window.__test || {lines: [], done: false})", move |s| drop(send.send(s)));
+            // What is run from here counts as the person's own click, and `tap` is for that.
+            let _ = window.eval_with_callback("window.__test?.tap?.(), JSON.stringify(window.__test || {lines: [], done: false})", move |s| drop(send.send(s)));
             let Ok(text) = got.recv_timeout(Duration::from_secs(20)) else {
                 println!("FAIL the window stopped answering");
                 std::process::exit(1);
