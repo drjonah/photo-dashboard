@@ -62,7 +62,9 @@ pub fn copy_out(db: &Db, ids: &[i64], dest: Option<&Path>) -> Result<Value> {
 
 pub fn reveal(path: &Path) -> Result<()> {
     #[cfg(target_os = "macos")]
-    std::process::Command::new("open").arg("-R").arg(path).status()?;
+    if !std::process::Command::new("open").arg("-R").arg(path).status()?.success() {
+        return Err(Error::msg("Finder couldn't show it"));
+    }
     #[cfg(windows)]
     std::process::Command::new("explorer").arg("/select,").arg(path).status()?;
     #[cfg(not(any(target_os = "macos", windows)))]

@@ -13,10 +13,10 @@ const KEYS: [string[], string][] = [
   [["←", "→"], "Move between photos"],
   [["Enter"], "Open a photo"],
   [["Esc"], "Back"],
-  [["D"], "Mark for deletion"],
+  [["D"], "Stage for deletion"],
   [["K"], "Keep"],
   [["S"], "Skip, one at a time"],
-  [["Z"], "Undo the last mark"],
+  [["Z"], "Undo the last choice"],
   [["F"], "Favorite"],
   [["I"], "Details, in the viewer"],
   [["X"], "Select"],
@@ -47,7 +47,7 @@ export function Settings() {
         </Section>
 
         <Section title="Clean up">
-          <Row name="After Keep or Delete, go to the next photo" note="In the large view">
+          <Row name="After Keep or Stage, go to the next photo" note="In the large view">
             <Segments value={advance} options={[["never", "Never"], ["piles", "When cleaning up"], ["always", "Always"]]} onChange={setAdvance} />
           </Row>
           <Row name="Similar photos" note="How close two photos have to be to end up in one group">

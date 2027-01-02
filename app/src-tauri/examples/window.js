@@ -16,6 +16,8 @@
   const one = (s) => document.querySelector(s);
   const button = (t, within = "") => all(`${within} button`).find((b) => b.textContent.trim().startsWith(t));
   const press = (key) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  // A click that counts as the person's own. Without one, macOS starts no video in Low Power Mode.
+  const tap = (el) => new Promise((r) => (test.tap = () => ((test.tap = undefined), el?.click(), r())));
   const open = async (page) => ((location.hash = `#/${page}`), await sleep(900));
   // With the screen off or locked the window is hidden, and macOS stops its animations and videos.
   const frames = window.requestAnimationFrame.bind(window);
@@ -55,7 +57,8 @@
       await until(() => one(".viewer"));
       const now = () => parseInt(one(".viewer-at").textContent.replace(/,/g, ""));
       for (let n = 0; n < 400 && now() !== at + 1; n++) (press(now() < at + 1 ? "ArrowRight" : "ArrowLeft"), await sleep(15));
-      (await until(() => one(".play:not(:disabled)")))?.click();
+      const start = await until(() => one(".play:not(:disabled)"));
+      await tap(start);
       const v = await until(() => one("video"));
       if (v && document.hidden) {
         // macOS won't play it now, but it can still be asked for a later frame.
@@ -65,17 +68,36 @@
         v.currentTime = Math.min(1, v.duration / 2);
         say(await until(() => got && v.readyState > 1), `${name} opens and can be read (not played: the screen is off)`, `${v.videoWidth} x ${v.videoHeight}, ${v.duration.toFixed(1)} s`);
       } else {
-        say(await until(() => v?.currentTime > 0.3, 10000), `${name} plays`);
+        const plays = await until(() => v?.currentTime > 0.3, 10000);
+        const why = plays || !v ? undefined : { paused: v.paused, ready: v.readyState, at: v.currentTime, error: v.error?.message, play: await Promise.race([v.play().then(() => "ok", (e) => String(e)), sleep(3000).then(() => "no answer")]) };
+        say(plays, `${name} plays`, why);
       }
       say(!one(".cant"), `${name} isn't refused`);
       press("Escape");
       await until(() => !one(".viewer"));
     }
 
-    for (const [page, what] of [["trips", ".card img, main img"], ["day", "main"], ["dup", "main img"], ["sim", "main img"], ["shot", ".tile img"], ["ideas", "main"], ["rest", ".tile img"], ["drives", ".drive"], ["phone", ".tile img"], ["log", "main"], ["settings", ".row"]]) {
+    for (const [page, what] of [["trips", ".card img, main img"], ["day", "main"], ["dup", "main img"], ["sim", "main img"], ["shot", ".tile img"], ["ideas", "main"], ["people", "main"], ["rest", ".tile img"], ["drives", ".drive"], ["phone", ".tile img"], ["log", "main"], ["settings", ".row"]]) {
       await open(page);
       say(await until(() => (what.endsWith("img") ? painted(what) > 0 : one(what))), `${page} shows`, one("main h1, main header")?.textContent.slice(0, 60));
     }
+    const auto = () => one('[aria-label="Play videos when they open"]');
+    await open("settings");
+    (await until(auto))?.click();
+    await open("library");
+    await until(() => painted(".tile img") > 5);
+    const film = g.ids[(await Promise.all(g.ids.map((id) => ask("item", { id })))).findIndex((i) => i.kind === "video" && i.original)];
+    one(".tile-open").click();
+    await until(() => one(".viewer"));
+    const at = () => parseInt(one(".viewer-at").textContent.replace(/,/g, "")) - 1;
+    const near = g.ids.indexOf(film) - 1;
+    for (let n = 0; n < 400 && at() !== near; n++) (press(at() < near ? "ArrowRight" : "ArrowLeft"), await sleep(40));
+    await sleep(500);
+    await tap(one(".turn.right"));
+    say(await until(() => one("video")?.currentTime > 0.3, 10000), "a video plays when it opens, if that is set", at() === near + 1 ? undefined : "another photo was open");
+    press("Escape");
+    await open("settings");
+    (await until(auto))?.click();
     await open("map");
     say(await until(() => one("canvas")?.width > 0 && painted(".pin img") + all(".pin").length > 0), "the map draws, with photos", { pins: all(".pin").length, canvas: one("canvas")?.width, gl: !!document.createElement("canvas").getContext("webgl2"), seen: document.visibilityState });
 
