@@ -208,6 +208,8 @@ export const api = {
   pulse: () => call<Pulse>("pulse"),
   state: () => call<State>("state"),
   grid: (pile: string, filter: Filter, sort: Sort) => call<Grid>("grid", { pile, filter, sort }),
+  /** The largest few of a pile, to show what is in it. */
+  peek: (pile: string, filter: Filter, limit: number) => call<Grid>("peek", { pile, filter, limit }),
   looksLike: (pile: string, filter: Filter) => call<Grid>("looks_like", { pile, filter }),
   facets: (pile: string, filter: Filter) => call<Facets>("facets", { pile, filter }),
   months: (filter: Filter) => call<Month[]>("months", { filter }),

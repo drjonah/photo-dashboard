@@ -2,6 +2,8 @@ import { api, pic, type Filter, type Month } from "../api";
 import { bytes, count, month, monthName, num } from "../format";
 import { go, setView, state, useAsk, useStore, useView } from "../store";
 import { Empty, Icon, IconButton } from "../ui";
+import { Back } from "../Page";
+import { Done } from "./Cleanup";
 import { Photos } from "./Photos";
 
 /** Months have addresses like `rest/202407`, and photos known only by their year `rest/2024`. Without a date it is `rest/0`. */
@@ -17,14 +19,12 @@ const open = (m: string, filter: Filter) => {
 
 /** What is in no other pile, month by month. */
 export function Rest() {
-  const later = useStore(state)?.piles.later.count;
-  const lead = !!later && <button className="chip" onClick={() => go("later")}><Icon name="later" size={14} />Decide later <small>{num(later)}</small></button>;
-  return <Photos page="rest" pile="rest" one title="Everything else" lead={lead} overview={{ name: "By month", show: (f) => <Months filter={f} /> }} empty={<Empty icon="rest" title="Nothing left to go through" />} />;
+  return <Photos page="rest" pile="rest" one title={<><Back to="cleanup" />Everything else</>} overview={{ name: "By month", show: (f) => <Months filter={f} /> }} empty={<Done pile="rest" title="Nothing left to go through" />} />;
 }
 
 /** What was put aside, from any pile. */
 export function Later() {
-  return <Photos page="later" pile="later" one title={<><IconButton icon="back" label="Everything else" onClick={() => go("rest")} />Decide later</>} empty={<Empty icon="later" title="Nothing put aside">Press L on a photo you can't decide about yet.</Empty>} />;
+  return <Photos page="later" pile="later" one title={<><Back to="cleanup" />Decide later</>} empty={<Empty icon="later" title="Nothing put aside">Press L on a photo you can't decide about yet.</Empty>} />;
 }
 
 function Months({ filter }: { filter: Filter }) {

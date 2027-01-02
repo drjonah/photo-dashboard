@@ -5,11 +5,12 @@ import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import worldUrl from "world-atlas/countries-50m.json?url";
 import { api, pic, type Filter, type Point } from "../api";
-import { FilterBar, SearchBox } from "../Filters";
+import { FilterChips, FilterMenu, SearchBox } from "../Filters";
 import { num } from "../format";
 import { Page } from "../Page";
 import { go, look, say, setView, STREETS, useAsk, usePref, useView } from "../store";
 import { Empty, Icon } from "../ui";
+import { PlacesTabs } from "./Cards";
 
 type Box = [number, number, number, number];
 const STREET_STYLE = "https://tiles.openfreemap.org/styles/dark";
@@ -183,10 +184,11 @@ export function MapPage() {
   const none = extent && !extent.n;
   return (
     <Page
-      title="Map"
+      title="Places"
       sub={extent && extent.n > 0 && `${num(extent.n)} of ${num(extent.total)} photos have a place`}
-      search={<SearchBox value={filter.q ?? ""} placeholder="Search here" onChange={(q) => onView({ filter: q ? { ...filter, q } : without(filter) })} />}
-      tools={<div className="tools"><FilterBar pile="library" base={{ place: "yes" }} view={view} onView={onView} sortable={false} /></div>}
+      search={<SearchBox value={filter.q ?? ""} placeholder="Search" onChange={(q) => onView({ filter: q ? { ...filter, q } : without(filter) })} />}
+      tools={<><PlacesTabs at="map" /><FilterMenu pile="library" base={{ place: "yes" }} view={view} onView={onView} /></>}
+      chips={<FilterChips view={view} onView={onView} />}
     >
       <div className="map">
         <div ref={box} className="map-in" />

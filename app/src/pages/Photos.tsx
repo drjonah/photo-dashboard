@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type Filter, type Grid } from "../api";
-import { FilterBar, SearchBox } from "../Filters";
+import { api, KEPT, MARKED, type Filter, type Grid } from "../api";
+import { FilterChips, FilterMenu, SearchBox, SizeSlider, SortMenu } from "../Filters";
 import { num } from "../format";
 import { PhotoGrid } from "../Grid";
 import { withAlso } from "../layout";
-import { Page, sum } from "../Page";
+import { Page, Selected, sum } from "../Page";
 import { act, decide, favorite, go, pulse, state, useAsk, usePref, useStore, useView } from "../store";
 import { Empty, Icon, IconButton, Segments } from "../ui";
 import { AlbumMenu, copyOut } from "../Viewer";
 import { One } from "./One";
 
 /** Any set of photos: the library, a pile to go through, an album, a trip. */
-export function Photos({ page, pile = "library", base = {}, title, sub, actions, empty, one, overview, after, lead, album, person }: {
+export function Photos({ page, pile = "library", base = {}, title, sub, actions, empty, one, overview, after, album, person }: {
   page: string; pile?: string; base?: Filter; title: ReactNode; sub?: ReactNode; actions?: ReactNode; empty: ReactNode;
   /** Offer going through them one at a time. */
   one?: boolean;
@@ -19,7 +19,6 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
   overview?: { name: string; show: (filter: Filter) => ReactNode };
   /** Where to go on once all are gone through one at a time. */
   after?: ReactNode;
-  lead?: ReactNode;
   album?: number;
   /** Whose photos these are, so that ones of someone else can be taken out. */
   person?: { id: number; name: string | null };
@@ -50,6 +49,10 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
   }, [grid, selected]);
   const clear = useCallback(() => setSelected(new Set()), []);
 
+  const ids = [...selected];
+  // Here it is about the clips of the photos shown, and not about the photos.
+  const clips = pile === "live";
+
   const body = () => {
     if (!grid) return <div className="fill" />;
     if (!grid.ids.length) {
@@ -63,7 +66,7 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
     }
     if (overview && mode === "over") return overview.show(filter);
     if (one && mode === "one") return <One ids={grid.ids} later={pile === "later"} after={after} />;
-    return <PhotoGrid key={page} grid={grid} page={`${page}?${JSON.stringify(view)}`} size={size} byDay={view.sort !== "big" || !!more} selected={selected} onSelect={setSelected} next={one || pile === "live"} />;
+    return <PhotoGrid key={page} grid={grid} page={`${page}?${JSON.stringify(view)}`} size={size} byDay={view.sort !== "big" || !!more} selected={selected} onSelect={setSelected} next={one || clips} under />;
   };
   if (drives && !drives.length) {
     return (
@@ -72,46 +75,36 @@ export function Photos({ page, pile = "library", base = {}, title, sub, actions,
       </Page>
     );
   }
-  const ids = [...selected];
-  // Here it is about the clips of the photos shown, and not about the photos.
-  const clips = pile === "live";
+  const decided = pile === "library" && !!grid?.ids.some((id, i) => selected.has(id) && grid.flags[i] & (MARKED | KEPT));
   return (
     <Page
       title={title}
-      sub={sub ?? (grid && sum(grid.ids.length, pile === "library" ? 0 : grid.bytes, clips ? "clip" : "photo"))}
+      sub={sub ?? (grid && grid.ids.length > 0 && sum(grid.ids.length, pile === "library" ? 0 : grid.bytes, clips ? "clip" : "photo") + (clips ? ". The photos stay." : ""))}
       actions={actions ?? (clips && grid && grid.ids.length > 0 && <button className="btn primary" title="The photos stay" onClick={() => decide(grid.ids, "delete")}>Stage {grid.ids.length === 1 ? "the clip" : `all ${num(grid.ids.length)} clips`}</button>)}
-      search={<SearchBox value={view.filter.q ?? ""} onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} placeholder={pile === "library" ? "Beach, Tokyo, July 2023, receipt" : "Search here"} />}
+      search={<SearchBox value={view.filter.q ?? ""} onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} placeholder={pile === "library" ? "Beach, Tokyo, July 2023" : "Search"} />}
       tools={
-        selected.size ? (
-          <div className="tools picked">
-            <IconButton icon="close" label="Clear selection (Esc)" onClick={clear} />
-            <b>{num(ids.length)} selected</b>
-            <span className="grow" />
-            <button className="btn keep" onClick={() => decide(ids, "keep").then(clear)} title="Keep (K)"><Icon name="check" size={15} />{clips ? "Keep clips" : "Keep"}</button>
-            <button className="btn del" onClick={() => decide(ids, "delete").then(clear)} title="Stage for deletion (D)"><Icon name="trash" size={15} />{clips ? "Stage clips" : "Stage"}</button>
-            {pile !== "library" && pile !== "later" && !clips && <button className="btn" onClick={() => decide(ids, "later").then(clear)} title="Decide later (L)"><Icon name="later" size={15} />Later</button>}
-            {pile !== "library" && pile !== "later" ? null : <button className="btn" onClick={() => decide(ids, null).then(clear)}>{pile === "later" ? "Put back" : "Clear choice"}</button>}
-            {!clips && (
-              <>
-                <button className="btn" onClick={() => favorite(ids, true).then(clear)} title="F"><Icon name="heart" size={15} />Favorite</button>
-                <AlbumMenu ids={ids} className="btn" align="right" label={<><Icon name="album" size={15} />Album</>} />
-              </>
-            )}
-            {album !== undefined && <button className="btn" onClick={() => act(() => api.removeFromAlbum(album, ids), () => "Removed from this album").then(clear)}>Remove from album</button>}
-            {person && <button className="btn" onClick={() => act(() => api.notPerson(person.id, ids), () => (person.name ? `Not ${person.name}` : "Taken out")).then(clear)}>Not {person.name ?? "this person"}</button>}
-            <button className="btn" onClick={() => copyOut(ids)}><Icon name="copyout" size={15} />Copy to</button>
-          </div>
-        ) : (
-          <div className="tools">
-            {one && <Segments value={mode} options={[...(overview ? [["over", overview.name] as ["over", string]] : []), ["all", "All"], ["one", "One at a time"]]} onChange={setMode} />}
-            {lead}
-            <FilterBar pile={pile} base={base} view={view} onView={setView} sortable={!(overview && mode === "over")} />
-            {(!one || mode === "all") && (
-              <input className="size" type="range" min={100} max={360} value={size} aria-label="Photo size" title="Photo size" onChange={(e) => setSize(+e.target.value)} />
-            )}
-          </div>
-        )
+        <>
+          {one && <Segments value={mode} options={[...(overview ? [["over", overview.name] as ["over", string]] : []), ["all", "All"], ["one", "One at a time"]]} onChange={setMode} />}
+          <FilterMenu pile={pile} base={base} view={view} onView={setView} />
+          {!(overview && mode === "over") && <SortMenu sort={view.sort} onSort={(sort) => setView({ sort })} />}
+          {(!one || mode === "all") && <SizeSlider size={size} onSize={setSize} />}
+        </>
       }
+      chips={<FilterChips view={view} onView={setView} />}
+      bar={ids.length > 0 && (
+        <Selected count={ids.length} onClear={clear}>
+          <button className="btn keep" onClick={() => decide(ids, "keep").then(clear)} title="Keep (K)"><Icon name="check" size={15} />{clips ? "Keep clips" : "Keep"}</button>
+          <button className="btn del" onClick={() => decide(ids, "delete").then(clear)} title="Stage for deletion (D)"><Icon name="trash" size={15} />{clips ? "Stage clips" : "Stage"}</button>
+          {pile !== "library" && pile !== "later" && !clips && <button className="btn" onClick={() => decide(ids, "later").then(clear)} title="Decide later (L)"><Icon name="later" size={15} />Later</button>}
+          {(pile === "later" || decided) && <button className="btn" onClick={() => decide(ids, null).then(clear)}>{pile === "later" ? "Put back" : "Clear choice"}</button>}
+          {album !== undefined && <button className="btn" onClick={() => act(() => api.removeFromAlbum(album, ids), () => "Removed from this album").then(clear)}>Remove from album</button>}
+          {person && <button className="btn" onClick={() => act(() => api.notPerson(person.id, ids), () => (person.name ? `Not ${person.name}` : "Taken out")).then(clear)}>Not {person.name ?? "this person"}</button>}
+          <i />
+          {!clips && <IconButton icon="heart" label="Favorite (F)" onClick={() => favorite(ids, true).then(clear)} />}
+          {!clips && <AlbumMenu ids={ids} className="icon-btn" align="right" up label={<Icon name="album" />} />}
+          <IconButton icon="copyout" label="Copy to a folder" onClick={() => copyOut(ids)} />
+        </Selected>
+      )}
     >
       {body()}
     </Page>

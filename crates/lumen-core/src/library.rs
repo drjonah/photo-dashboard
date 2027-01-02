@@ -862,6 +862,12 @@ pub fn grid(db: &Db, pile: &str, f: &Value, sort: &str) -> Result<Value> {
     lay_out(db, &w, args, &sort_sql(sort))
 }
 
+/// The largest few of a pile, to show what is in it.
+pub fn peek(db: &Db, pile: &str, f: &Value, limit: i64) -> Result<Value> {
+    let (w, args) = pile_sql(pile, f);
+    lay_out(db, &w, args, &format!("{} LIMIT {limit}", sort_sql("big")))
+}
+
 /// The same for chosen photos, in the order given.
 pub fn grid_of(db: &Db, ids: &[i64]) -> Result<Value> {
     let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
