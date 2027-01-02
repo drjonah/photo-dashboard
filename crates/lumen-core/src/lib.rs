@@ -2,6 +2,7 @@
 //! The Python app in `photocleanup/` remains the behavioral reference.
 
 pub mod albums;
+mod awake;
 pub mod browse;
 pub mod db;
 pub mod decode;

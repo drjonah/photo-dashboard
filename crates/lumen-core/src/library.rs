@@ -11,6 +11,8 @@ use crate::drives;
 use crate::error::{Error, Result};
 
 pub const ITEM: &str = "state='ok' AND parent IS NULL AND kind!='sidecar'";
+/// One of each photo: what the library shows, so that backups don't fill it with repeats.
+pub const ONE: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND is_extra=0";
 pub const OPEN: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND protected=0 AND decision IS NULL";
 const LIVE_MAX: f64 = 6.0;
 
@@ -358,13 +360,13 @@ fn pick_keepers(c: &Connection, members: &[FileRow]) -> Result<()> {
 pub fn regroup_similar(db: &Db) -> Result<()> {
     let (prints, before) = db.with(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT id, phash, similar FROM files WHERE {ITEM} AND kind='photo' AND phash IS NOT NULL"
+            "SELECT id, phash, similar, taken FROM files WHERE {ITEM} AND kind='photo' AND phash IS NOT NULL"
         ))?;
         let mut prints = Vec::new();
         let mut before: HashMap<i64, i64> = HashMap::new();
-        for r in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?)))? {
-            let (id, phash, similar) = r?;
-            prints.extend(crate::phash::Print::parse(id, &phash));
+        for r in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<String>>(3)?)))? {
+            let (id, phash, similar, taken) = r?;
+            prints.extend(crate::phash::Print::parse(id, &phash, taken.as_deref()));
             if let Some(g) = similar {
                 before.insert(id, g);
             }
@@ -582,7 +584,7 @@ pub fn mark_similar_others(db: &Db, key: &str) -> Result<i64> {
     let prints: HashMap<i64, crate::phash::Print> = db.with(|c| {
         Ok(by_ids(c, &[&others[..], &[keep]].concat())?
             .iter()
-            .filter_map(|r| Some((r.id, crate::phash::Print::parse(r.id, r.phash.as_deref()?)?)))
+            .filter_map(|r| Some((r.id, crate::phash::Print::parse(r.id, r.phash.as_deref()?, r.taken.as_deref())?)))
             .collect())
     })?;
     let Some(kept) = prints.get(&keep) else { return Ok(0) };
@@ -627,7 +629,8 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
     let mut where_ = vec![if pile == "marked" {
         format!("{ITEM} AND decision='delete'")
     } else if pile == "library" {
-        ITEM.to_string()
+        // Asked about certain drives, show all that is on them.
+        if f.get("sources").is_some_and(|v| v.is_array()) { ITEM } else { ONE }.to_string()
     } else if pile == "trash" {
         "id IN (SELECT item FROM trash WHERE status='moved')".to_string()
     } else {

@@ -9,7 +9,7 @@ use crate::albums;
 use crate::db::Db;
 use crate::drives;
 use crate::error::{Error, Result};
-use crate::library::{self, file_from_row, public, FileRow, ITEM};
+use crate::library::{self, file_from_row, public, FileRow, ITEM, ONE};
 
 fn leap(year: i32) -> bool {
     NaiveDate::from_ymd_opt(year, 2, 29).is_some()
@@ -25,7 +25,7 @@ pub fn on_this_day_keys(today: NaiveDate) -> Vec<(u32, u32)> {
 }
 
 pub fn count(db: &Db) -> Result<i64> {
-    db.read(|c| Ok(c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {ITEM}"), [], |r| r.get(0))?))
+    db.read(|c| Ok(c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {ONE}"), [], |r| r.get(0))?))
 }
 
 struct Drive {

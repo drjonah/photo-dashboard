@@ -16,7 +16,7 @@ use crate::error::{Error, Result};
 use crate::events;
 use crate::import;
 use crate::indexer;
-use crate::library::{self, ITEM};
+use crate::library::{self, ITEM, ONE};
 use crate::mover::{self, Work};
 use crate::scanner::{self, ScanCtl, ScanStatus};
 use crate::thumbs::Thumbs;
@@ -128,6 +128,7 @@ impl Engine {
             self.index.busy.store(true, Ordering::SeqCst);
         }
         let _done = Done(self);
+        let _awake = crate::awake::Awake::new("Working on photos");
         f(&work)
     }
 
@@ -290,6 +291,7 @@ impl Engine {
     }
 
     fn scan_all(&self) {
+        let _awake = crate::awake::Awake::new("Reading drives");
         loop {
             let (sid, ctl) = {
                 let mut b = self.busy.lock();
@@ -404,7 +406,7 @@ impl Engine {
             Ok((
                 c.query_row("SELECT COUNT(DISTINCT item), COALESCE(SUM(size),0) FROM trash WHERE status='moved'", [], |r| Ok((r.get(0)?, r.get(1)?)))?,
                 c.query_row("SELECT EXISTS(SELECT 1 FROM history)", [], |r| r.get(0))?,
-                c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {ITEM} AND fav=1"), [], |r| r.get(0))?,
+                c.query_row(&format!("SELECT COUNT(*) FROM files WHERE {ONE} AND fav=1"), [], |r| r.get(0))?,
                 c.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?,
             ))
         })?;

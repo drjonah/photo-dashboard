@@ -7,6 +7,11 @@ use std::sync::OnceLock;
 const N: usize = 32;
 const K: usize = 8;
 pub const SIMILAR: u32 = 10;
+/// Photos from other moments have to match this closely. Otherwise every dark sky with a bright
+/// spot is the same photo.
+const APART: u32 = 4;
+/// Seconds within which photos count as one moment.
+const MOMENT: i64 = 3600;
 const COLOR: i32 = 48;
 
 fn cos_table() -> &'static [[f64; N]; N] {
@@ -119,14 +124,17 @@ pub struct Print {
     pub id: i64,
     bits: u64,
     rgb: Option<[i32; 3]>,
+    /// When it was taken, in seconds.
+    at: Option<i64>,
 }
 
 impl Print {
-    pub fn parse(id: i64, s: &str) -> Option<Print> {
+    pub fn parse(id: i64, s: &str, taken: Option<&str>) -> Option<Print> {
         let bits = u64::from_str_radix(s.get(..16)?, 16).ok()?;
         let byte = |i: usize| i32::from_str_radix(s.get(i..i + 2)?, 16).ok();
         let rgb = (|| Some([byte(16)?, byte(18)?, byte(20)?]))();
-        Some(Print { id, bits, rgb })
+        let at = taken.and_then(crate::events::parse_taken).map(|t| t.and_utc().timestamp());
+        Some(Print { id, bits, rgb, at })
     }
 
     fn light(&self) -> i32 {
@@ -134,7 +142,8 @@ impl Print {
     }
 
     pub fn alike(&self, o: &Print) -> bool {
-        if (self.bits ^ o.bits).count_ones() > SIMILAR {
+        let apart = matches!((self.at, o.at), (Some(a), Some(b)) if (a - b).abs() > MOMENT);
+        if (self.bits ^ o.bits).count_ones() > if apart { APART } else { SIMILAR } {
             return false;
         }
         match (self.rgb, o.rgb) {
@@ -199,7 +208,7 @@ mod tests {
     use super::*;
 
     fn print(id: i64, bits: u64, rgb: &str) -> Print {
-        Print::parse(id, &format!("{bits:016x}{rgb}")).unwrap()
+        Print::parse(id, &format!("{bits:016x}{rgb}"), None).unwrap()
     }
 
     #[test]
@@ -212,6 +221,15 @@ mod tests {
             let centre = g.iter().any(|a| g.iter().all(|b| a == b || chain[*a as usize].alike(&chain[*b as usize])));
             assert!(centre);
         }
+    }
+
+    #[test]
+    fn other_moments_have_to_match_closely() {
+        let at = |id: i64, bits: u64, when: &str| Print::parse(id, &format!("{bits:016x}101020"), Some(when)).unwrap();
+        let first = at(1, 0, "2024-04-05T20:00:00");
+        assert!(first.alike(&at(2, 0xff, "2024-04-05T20:00:09")));
+        assert!(!first.alike(&at(3, 0xff, "2022-04-24T03:16:00")));
+        assert!(first.alike(&at(4, 0x7, "2022-04-24T03:16:00")), "a smaller export with a new date is still the same photo");
     }
 
     #[test]

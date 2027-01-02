@@ -1,440 +1,364 @@
-use lumen_core::albums;
-use lumen_core::browse;
-use lumen_core::clip;
+//! The window around the engine. Every command runs off the main thread, so the app never freezes
+//! while a drive is slow to answer.
+
 use lumen_core::engine::Engine;
-use lumen_core::events;
-use lumen_core::export;
-use lumen_core::library;
-use lumen_core::mover;
-use lumen_core::sample;
+use lumen_core::{albums, browse, default_home, events, export, library, mover, sample};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Arc;
-use tauri::Manager;
+use std::sync::{Arc, OnceLock};
+use tauri::{AppHandle, Builder, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
 
-struct AppState {
-    engine: Arc<Engine>,
-}
+/// Filled in the background, so the window shows at once. Holds why, if the library can't open.
+pub type Opened = Arc<OnceLock<Result<Engine, String>>>;
+type Answer = Result<Value, String>;
 
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
-
-fn engine(state: &tauri::State<'_, AppState>) -> Arc<Engine> {
-    state.engine.clone()
-}
-
-#[tauri::command]
-async fn state(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    engine(&app).state().map_err(err)
-}
-
-#[tauri::command]
-async fn library_items(app: tauri::State<'_, AppState>, q: Option<String>, offset: Option<i64>, limit: Option<i64>, day: Option<String>) -> Result<Value, String> {
-    browse::items(&engine(&app).db, q.as_deref().unwrap_or(""), offset.unwrap_or(0), limit.unwrap_or(120), day.as_deref()).map_err(err)
-}
-
-#[tauri::command]
-async fn timeline(app: tauri::State<'_, AppState>, q: Option<String>) -> Result<Value, String> {
-    browse::timeline(&engine(&app).db, q.as_deref().unwrap_or("")).map_err(err)
-}
-
-#[tauri::command]
-async fn item(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    browse::item(&engine(&app).db, id).map_err(err)
-}
-
-#[tauri::command]
-async fn on_this_day(app: tauri::State<'_, AppState>, today: Option<String>) -> Result<Value, String> {
-    let day = today
-        .as_deref()
-        .and_then(|s| chrono_parse(s))
-        .unwrap_or_else(|| chrono::Local::now().date_naive());
-    browse::on_this_day(&engine(&app).db, day).map_err(err)
-}
-
-fn chrono_parse(s: &str) -> Option<chrono::NaiveDate> {
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
-}
-
-#[tauri::command]
-async fn pile_items(app: tauri::State<'_, AppState>, pile: String, filter: Option<Value>, sort: Option<String>, offset: Option<i64>, limit: Option<i64>) -> Result<Value, String> {
-    library::items_filtered(
-        &engine(&app).db,
-        &pile,
-        &filter.unwrap_or(json!({})),
-        sort.as_deref().unwrap_or("big"),
-        offset.unwrap_or(0),
-        limit.unwrap_or(120),
-    )
-    .map_err(err)
-}
-
-#[tauri::command]
-async fn pile_groups(app: tauri::State<'_, AppState>, pile: String, filter: Option<Value>, sort: Option<String>, offset: Option<i64>, limit: Option<i64>) -> Result<Value, String> {
-    library::groups_filtered(
-        &engine(&app).db,
-        pile == "sim",
-        &filter.unwrap_or(json!({})),
-        sort.as_deref().unwrap_or("big"),
-        offset.unwrap_or(0),
-        limit.unwrap_or(40),
-    )
-    .map_err(err)
-}
-
-#[tauri::command]
-async fn cameras(app: tauri::State<'_, AppState>, pile: String) -> Result<Value, String> {
-    library::cameras(&engine(&app).db, &pile).map_err(err)
-}
-
-#[tauri::command]
-async fn points(app: tauri::State<'_, AppState>, pile: String, filter: Option<Value>, cell: Option<f64>) -> Result<Value, String> {
-    library::points(&engine(&app).db, &pile, &filter.unwrap_or(json!({})), cell.unwrap_or(1.0)).map_err(err)
-}
-
-#[tauri::command]
-async fn extent(app: tauri::State<'_, AppState>, pile: String, filter: Option<Value>) -> Result<Value, String> {
-    library::extent(&engine(&app).db, &pile, &filter.unwrap_or(json!({}))).map_err(err)
-}
-
-#[tauri::command]
-async fn folder_detail(app: tauri::State<'_, AppState>, source: i64, dir: String, limit: Option<i64>) -> Result<Value, String> {
-    library::folder_detail(&engine(&app).db, source, &dir, limit.unwrap_or(60)).map_err(err)
-}
-
-#[tauri::command]
-async fn review(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    mover::summary(&engine(&app).db).map_err(err)
-}
-
-#[tauri::command]
-async fn trash(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    mover::trash_list(&engine(&app).db).map_err(err)
-}
-
-#[tauri::command]
-async fn log(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    engine(&app).log().map_err(err)
-}
-
-#[tauri::command]
-async fn search(app: tauri::State<'_, AppState>, q: String, limit: Option<i64>) -> Result<Value, String> {
-    engine(&app).search(&q, limit.unwrap_or(120)).map_err(err)
-}
-
-#[tauri::command]
-async fn events_list(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    Ok(json!({
-        "trips": events::listing(&engine(&app).db, Some("trip")).map_err(err)?,
-        "events": events::listing(&engine(&app).db, Some("event")).map_err(err)?,
-    }))
-}
-
-#[tauri::command]
-async fn event_one(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    let mut one = events::one(&engine(&app).db, id).map_err(err)?;
-    let ids = one["ids"].as_array().cloned().unwrap_or_default();
-    let mut items = Vec::new();
-    for fid in ids {
-        if let Some(n) = fid.as_i64() {
-            if let Ok(v) = browse::item(&engine(&app).db, n) {
-                items.push(v);
-            }
-        }
-    }
-    one["items"] = json!(items);
-    Ok(one)
-}
-
-#[tauri::command]
-async fn albums_list(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    Ok(json!({"albums": albums::list_albums(&engine(&app).db).map_err(err)?}))
-}
-
-#[tauri::command]
-async fn album_items(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    let ids = albums::album_ids(&engine(&app).db, id).map_err(err)?;
-    let mut items = Vec::new();
-    for fid in ids {
-        if let Ok(v) = browse::item(&engine(&app).db, fid) {
-            items.push(v);
-        }
-    }
-    Ok(json!({"items": items, "total": items.len()}))
-}
-
-#[tauri::command]
-async fn favorite_items(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    let ids = albums::favorite_ids(&engine(&app).db).map_err(err)?;
-    let mut items = Vec::new();
-    for fid in ids {
-        if let Ok(v) = browse::item(&engine(&app).db, fid) {
-            items.push(v);
-        }
-    }
-    Ok(json!({"items": items, "total": items.len()}))
-}
-
-#[tauri::command]
-async fn volumes(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    Ok(json!(engine(&app).volumes().map_err(err)?))
-}
-
-#[tauri::command]
-async fn tree(app: tauri::State<'_, AppState>, source: i64, dir: Option<String>) -> Result<Value, String> {
-    engine(&app).tree(source, dir.as_deref().unwrap_or("")).map_err(err)
-}
-
-#[tauri::command]
-async fn thumb_path(app: tauri::State<'_, AppState>, id: i64, px: Option<u32>) -> Result<Option<String>, String> {
-    Ok(engine(&app)
-        .thumb_path(id, px.unwrap_or(480))
-        .map_err(err)?
-        .map(|p| p.to_string_lossy().into()))
-}
-
-#[tauri::command]
-async fn original_path(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    engine(&app).original_path(id).map_err(err)
-}
-
-#[tauri::command]
-async fn decide(app: tauri::State<'_, AppState>, ids: Vec<i64>, decision: Option<String>, all_copies: Option<bool>) -> Result<Value, String> {
-    let n = library::decide(&engine(&app).db, &ids, decision.as_deref(), all_copies.unwrap_or(false)).map_err(err)?;
-    Ok(json!({"changed": n}))
-}
-
-#[tauri::command]
-async fn undo(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    Ok(json!({"changed": library::undo(&engine(&app).db).map_err(err)?}))
-}
-
-#[tauri::command]
-async fn keeper(app: tauri::State<'_, AppState>, id: i64, similar: Option<bool>) -> Result<Value, String> {
-    if similar.unwrap_or(false) {
-        library::set_similar_keep(&engine(&app).db, id).map_err(err)?;
+fn open() -> Result<Engine, String> {
+    let engine = if std::env::var("LUMEN_SAMPLE").is_ok_and(|v| v == "1") {
+        let dir = std::env::var("LUMEN_SAMPLE_DIR").map(PathBuf::from).unwrap_or_else(|_| default_home().with_file_name("Lumen Sample"));
+        sample::open_sample(&dir)
     } else {
-        library::set_keeper(&engine(&app).db, id).map_err(err)?;
-    }
-    Ok(json!({"ok": true}))
+        Engine::open_app(default_home())
+    }?;
+    engine.start_index();
+    Ok(engine)
+}
+
+async fn go(app: State<'_, Opened>, f: impl FnOnce(&Engine) -> lumen_core::Result<Value> + Send + 'static) -> Answer {
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || match app.wait() {
+        Ok(engine) => f(engine).map_err(|e| e.to_string()),
+        Err(why) => Err(why.clone()),
+    })
+    .await
+    .map_err(|_| "Something went wrong. Try again.".to_string())?
+}
+
+fn or_empty(filter: Option<Value>) -> Value {
+    filter.unwrap_or_else(|| json!({}))
+}
+
+// ---- looking ----
+
+#[tauri::command]
+async fn pulse(app: State<'_, Opened>) -> Answer {
+    go(app, |e| e.pulse()).await
 }
 
 #[tauri::command]
-async fn mark_extras(app: tauri::State<'_, AppState>, keys: Vec<String>) -> Result<Value, String> {
-    Ok(json!({"changed": library::mark_extras(&engine(&app).db, &keys).map_err(err)?}))
+async fn state(app: State<'_, Opened>) -> Answer {
+    go(app, |e| e.state()).await
 }
 
 #[tauri::command]
-async fn mark_similar(app: tauri::State<'_, AppState>, key: String) -> Result<Value, String> {
-    Ok(json!({"changed": library::mark_similar_others(&engine(&app).db, &key).map_err(err)?}))
+async fn grid(app: State<'_, Opened>, pile: String, filter: Option<Value>, sort: String) -> Answer {
+    go(app, move |e| library::grid(&e.db, &pile, &or_empty(filter), &sort)).await
 }
 
 #[tauri::command]
-async fn keep_all(app: tauri::State<'_, AppState>, key: String) -> Result<Value, String> {
-    Ok(json!({"changed": engine(&app).keep_all(&key).map_err(err)?}))
+async fn facets(app: State<'_, Opened>, pile: String, filter: Option<Value>) -> Answer {
+    go(app, move |e| library::facets(&e.db, &pile, &or_empty(filter))).await
 }
 
 #[tauri::command]
-async fn mark_folder(app: tauri::State<'_, AppState>, source: i64, dir: String) -> Result<Value, String> {
-    Ok(json!({"changed": library::mark_folder(&engine(&app).db, source, &dir).map_err(err)?}))
+async fn item(app: State<'_, Opened>, id: i64) -> Answer {
+    go(app, move |e| browse::item(&e.db, id)).await
 }
 
 #[tauri::command]
-async fn drives_add(app: tauri::State<'_, AppState>, path: String, name: Option<String>) -> Result<Value, String> {
-    engine(&app).add_drive(PathBuf::from(path).as_path(), name.as_deref()).map_err(err)
+async fn groups(app: State<'_, Opened>, similar: bool, filter: Option<Value>, sort: String, offset: i64, limit: i64) -> Answer {
+    go(app, move |e| library::groups_filtered(&e.db, similar, &or_empty(filter), &sort, offset, limit)).await
 }
 
 #[tauri::command]
-async fn drives_remove(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    engine(&app).remove_drive(id).map_err(err)?;
-    Ok(json!({"ok": true}))
+async fn folders(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(library::folder_matches(&e.db)?))).await
 }
 
 #[tauri::command]
-async fn drives_order(app: tauri::State<'_, AppState>, ids: Vec<i64>) -> Result<Value, String> {
-    engine(&app).reorder(&ids).map_err(err)?;
-    Ok(json!({"ok": true}))
+async fn folder_detail(app: State<'_, Opened>, source: i64, dir: String, limit: i64) -> Answer {
+    go(app, move |e| library::folder_detail(&e.db, source, &dir, limit)).await
 }
 
 #[tauri::command]
-async fn drives_rename(app: tauri::State<'_, AppState>, id: i64, name: String) -> Result<Value, String> {
-    engine(&app).rename_drive(id, &name).map_err(err)?;
-    Ok(json!({"ok": true}))
+async fn points(app: State<'_, Opened>, filter: Option<Value>, cell: f64) -> Answer {
+    go(app, move |e| library::points(&e.db, "library", &or_empty(filter), cell)).await
 }
 
 #[tauri::command]
-async fn drives_pick(app: tauri::AppHandle) -> Result<Value, String> {
-    let folder = app.dialog().file().blocking_pick_folder();
-    Ok(json!({"path": folder.map(|p| p.to_string())}))
+async fn extent(app: State<'_, Opened>, filter: Option<Value>) -> Answer {
+    go(app, move |e| library::extent(&e.db, "library", &or_empty(filter))).await
 }
 
 #[tauri::command]
-async fn set_rule(app: tauri::State<'_, AppState>, source: i64, dir: String, rule: Option<String>) -> Result<Value, String> {
-    engine(&app).set_rule(source, &dir, rule.as_deref()).map_err(err)
+async fn review(app: State<'_, Opened>) -> Answer {
+    go(app, |e| mover::summary(&e.db)).await
 }
 
 #[tauri::command]
-async fn scan(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    engine(&app).scan(id).map_err(err)?;
-    Ok(json!({"ok": true}))
+async fn trash(app: State<'_, Opened>) -> Answer {
+    go(app, |e| mover::trash_list(&e.db)).await
 }
 
 #[tauri::command]
-async fn pause(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    engine(&app).pause(id);
-    Ok(json!({"ok": true}))
+async fn log(app: State<'_, Opened>) -> Answer {
+    go(app, |e| e.log(2000)).await
 }
 
 #[tauri::command]
-async fn move_marked(app: tauri::State<'_, AppState>, expected: i64, allow_last: Option<bool>, allow_shots: Option<bool>) -> Result<Value, String> {
-    let eng = engine(&app);
-    if eng.scanning() {
-        return Err("Still reading a drive. Wait for it to finish, or pause it.".into());
-    }
-    mover::move_marked(&eng.db, expected, allow_last.unwrap_or(false), allow_shots.unwrap_or(false)).map_err(err)
+async fn trips(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(events::listing(&e.db, None)?))).await
+}
+
+/// Where the file is, and permission for the window to play this one file.
+#[tauri::command]
+async fn original<R: Runtime>(handle: AppHandle<R>, app: State<'_, Opened>, id: i64) -> Answer {
+    go(app, move |e| {
+        let (r, path) = browse::original_path(&e.db, id)?;
+        handle.asset_protocol_scope().allow_file(&path).map_err(|e| lumen_core::Error::msg(e.to_string()))?;
+        Ok(json!({"path": path, "kind": r.kind}))
+    })
+    .await
+}
+
+// ---- deciding ----
+
+#[tauri::command]
+async fn decide(app: State<'_, Opened>, ids: Vec<i64>, decision: Option<String>, all_copies: bool) -> Answer {
+    go(app, move |e| Ok(json!(library::decide(&e.db, &ids, decision.as_deref(), all_copies)?))).await
 }
 
 #[tauri::command]
-async fn restore(app: tauri::State<'_, AppState>, ids: Option<Vec<i64>>) -> Result<Value, String> {
-    let eng = engine(&app);
-    if eng.scanning() {
-        return Err("Still reading a drive. Wait for it to finish, or pause it.".into());
-    }
-    mover::restore(&eng.db, ids.as_deref()).map_err(err)
+async fn undo(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(library::undo(&e.db)?))).await
 }
 
 #[tauri::command]
-async fn empty_trash(app: tauri::State<'_, AppState>, expected: i64, allow_last: Option<bool>) -> Result<Value, String> {
-    let eng = engine(&app);
-    if eng.scanning() {
-        return Err("Still reading a drive. Wait for it to finish, or pause it.".into());
-    }
-    mover::empty(&eng.db, expected, allow_last.unwrap_or(false)).map_err(err)
+async fn keeper(app: State<'_, Opened>, id: i64, similar: bool) -> Answer {
+    go(app, move |e| {
+        if similar { library::set_similar_keep(&e.db, id)? } else { library::set_keeper(&e.db, id)? }
+        Ok(Value::Null)
+    })
+    .await
 }
 
 #[tauri::command]
-async fn reveal(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    let path = browse::original_path(&engine(&app).db, id).map_err(err)?.1;
-    export::reveal(&path).map_err(err)
+async fn mark_extras(app: State<'_, Opened>, keys: Vec<String>) -> Answer {
+    go(app, move |e| Ok(json!(library::mark_extras(&e.db, &keys)?))).await
 }
 
 #[tauri::command]
-async fn copy_out(app: tauri::State<'_, AppState>, id: i64, dest: Option<String>) -> Result<Value, String> {
-    export::copy_out(&engine(&app).db, id, dest.as_deref().map(std::path::Path::new)).map_err(err)
+async fn mark_similar(app: State<'_, Opened>, key: String) -> Answer {
+    go(app, move |e| Ok(json!(library::mark_similar_others(&e.db, &key)?))).await
 }
 
 #[tauri::command]
-async fn index_start(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    engine(&app).start_index().map_err(err)
+async fn keep_all(app: State<'_, Opened>, key: String) -> Answer {
+    go(app, move |e| Ok(json!(e.keep_all(&key)?))).await
 }
 
 #[tauri::command]
-async fn clip_enable(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    let eng = engine(&app);
-    if !clip::ready(&eng.db.home) {
-        return Err(format!(
-            "Natural-language search downloads a {} model. Confirm the download in Settings after the model files are in place.",
-            clip::status(&eng.db.home, false)["download_label"].as_str().unwrap_or("CLIP")
-        ));
-    }
-    eng.db.set_setting("clip_enabled", "1").map_err(err)?;
-    Ok(clip::status(&eng.db.home, true))
+async fn mark_folder(app: State<'_, Opened>, source: i64, dir: String) -> Answer {
+    go(app, move |e| Ok(json!(library::mark_folder(&e.db, source, &dir)?))).await
+}
+
+// ---- files ----
+
+#[tauri::command]
+async fn move_marked(app: State<'_, Opened>, expected: i64, allow_last: bool, allow_shots: bool) -> Answer {
+    go(app, move |e| e.move_marked(expected, allow_last, allow_shots)).await
 }
 
 #[tauri::command]
-async fn clip_disable(app: tauri::State<'_, AppState>) -> Result<Value, String> {
-    let eng = engine(&app);
-    eng.db.set_setting("clip_enabled", "0").map_err(err)?;
-    Ok(clip::status(&eng.db.home, false))
+async fn restore(app: State<'_, Opened>, ids: Option<Vec<i64>>) -> Answer {
+    go(app, move |e| e.restore(ids.as_deref())).await
 }
 
 #[tauri::command]
-async fn fav(app: tauri::State<'_, AppState>, ids: Option<Vec<i64>>, id: Option<i64>, on: Option<bool>, toggle: Option<bool>) -> Result<Value, String> {
-    let ids = ids.unwrap_or_else(|| id.into_iter().collect());
-    if toggle.unwrap_or(false) && ids.len() == 1 {
-        return albums::toggle_fav(&engine(&app).db, ids[0]).map_err(err);
-    }
-    albums::set_fav(&engine(&app).db, &ids, on.unwrap_or(true)).map_err(err)
+async fn empty_trash(app: State<'_, Opened>, copies: i64, last: Option<i64>) -> Answer {
+    go(app, move |e| e.empty(copies, last)).await
 }
 
 #[tauri::command]
-async fn albums_create(app: tauri::State<'_, AppState>, name: String) -> Result<Value, String> {
-    albums::create_album(&engine(&app).db, &name).map_err(err)
+async fn stop_job(app: State<'_, Opened>) -> Answer {
+    go(app, |e| {
+        e.stop_job();
+        Ok(Value::Null)
+    })
+    .await
 }
 
 #[tauri::command]
-async fn albums_rename(app: tauri::State<'_, AppState>, id: i64, name: String) -> Result<Value, String> {
-    albums::rename_album(&engine(&app).db, id, &name).map_err(err)
+async fn reveal(app: State<'_, Opened>, id: i64) -> Answer {
+    go(app, move |e| {
+        export::reveal(&browse::original_path(&e.db, id)?.1)?;
+        Ok(Value::Null)
+    })
+    .await
+}
+
+/// Copy photos to a folder the person picks. Null when they cancel.
+#[tauri::command]
+async fn copy_out<R: Runtime>(handle: AppHandle<R>, app: State<'_, Opened>, ids: Vec<i64>) -> Answer {
+    go(app, move |e| {
+        let Some(folder) = handle.dialog().file().set_title("Copy to").blocking_pick_folder() else { return Ok(Value::Null) };
+        let folder = folder.into_path().map_err(|e| lumen_core::Error::msg(e.to_string()))?;
+        export::copy_out(&e.db, &ids, Some(&folder))
+    })
+    .await
+}
+
+// ---- drives ----
+
+#[tauri::command]
+async fn volumes(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(e.volumes()?))).await
 }
 
 #[tauri::command]
-async fn albums_delete(app: tauri::State<'_, AppState>, id: i64) -> Result<Value, String> {
-    albums::delete_album(&engine(&app).db, id).map_err(err)
+async fn tree(app: State<'_, Opened>, source: i64, dir: String) -> Answer {
+    go(app, move |e| e.tree(source, &dir)).await
 }
 
+/// Add a drive and start reading it. Without a path, the person picks a folder; null if they cancel.
 #[tauri::command]
-async fn albums_add(app: tauri::State<'_, AppState>, id: i64, ids: Vec<i64>) -> Result<Value, String> {
-    albums::add_to_album(&engine(&app).db, id, &ids).map_err(err)
-}
-
-#[tauri::command]
-async fn albums_remove(app: tauri::State<'_, AppState>, id: i64, ids: Vec<i64>) -> Result<Value, String> {
-    albums::remove_from_album(&engine(&app).db, id, &ids).map_err(err)
-}
-
-fn repo_root() -> PathBuf {
-    if let Ok(p) = std::env::var("LUMEN_ROOT") {
-        return PathBuf::from(p);
-    }
-    let mut starts = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        starts.push(cwd);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            starts.push(dir.to_path_buf());
-        }
-    }
-    for start in starts {
-        let mut cur = start;
-        for _ in 0..8 {
-            if cur.join("photocleanup").is_dir() || cur.join("lumen-sample").is_dir() || (cur.join("Cargo.toml").is_file() && cur.join("app").is_dir()) {
-                return cur;
+async fn drives_add<R: Runtime>(handle: AppHandle<R>, app: State<'_, Opened>, path: Option<String>) -> Answer {
+    go(app, move |e| {
+        let path = match path {
+            Some(p) => PathBuf::from(p),
+            None => {
+                let Some(p) = handle.dialog().file().set_title("Choose a drive or folder").blocking_pick_folder() else { return Ok(Value::Null) };
+                p.into_path().map_err(|e| lumen_core::Error::msg(e.to_string()))?
             }
-            if !cur.pop() {
-                break;
-            }
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        };
+        let added = e.add_drive(&path, None)?;
+        e.scan(added["id"].as_i64().unwrap_or(0))?;
+        Ok(added)
+    })
+    .await
 }
 
-fn open_engine() -> Engine {
-    if std::env::var("LUMEN_SAMPLE").ok().as_deref() == Some("1") {
-        return sample::open_sample(&repo_root()).expect("sample library");
-    }
-    Engine::open(lumen_core::default_home()).expect("open Lumen index")
+#[tauri::command]
+async fn drives_remove(app: State<'_, Opened>, id: i64) -> Answer {
+    go(app, move |e| Ok(json!(e.remove_drive(id)?))).await
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+#[tauri::command]
+async fn drives_order(app: State<'_, Opened>, ids: Vec<i64>) -> Answer {
+    go(app, move |e| Ok(json!(e.reorder(&ids)?))).await
+}
+
+#[tauri::command]
+async fn drives_rename(app: State<'_, Opened>, id: i64, name: String) -> Answer {
+    go(app, move |e| Ok(json!(e.rename_drive(id, &name)?))).await
+}
+
+#[tauri::command]
+async fn set_rule(app: State<'_, Opened>, source: i64, dir: String, rule: Option<String>) -> Answer {
+    go(app, move |e| e.set_rule(source, &dir, rule.as_deref())).await
+}
+
+#[tauri::command]
+async fn scan(app: State<'_, Opened>, id: i64) -> Answer {
+    go(app, move |e| Ok(json!(e.scan(id)?))).await
+}
+
+#[tauri::command]
+async fn pause(app: State<'_, Opened>, id: i64) -> Answer {
+    go(app, move |e| Ok(json!(e.pause(id)))).await
+}
+
+#[tauri::command]
+async fn index_pause(app: State<'_, Opened>, on: bool) -> Answer {
+    go(app, move |e| Ok(json!(e.pause_index(on)?))).await
+}
+
+// ---- favorites and albums ----
+
+#[tauri::command]
+async fn fav(app: State<'_, Opened>, ids: Vec<i64>, on: bool) -> Answer {
+    go(app, move |e| albums::set_fav(&e.db, &ids, on)).await
+}
+
+#[tauri::command]
+async fn albums_create(app: State<'_, Opened>, name: String, ids: Vec<i64>) -> Answer {
+    go(app, move |e| {
+        let album = albums::create_album(&e.db, &name)?;
+        albums::add_to_album(&e.db, album["id"].as_i64().unwrap_or(0), &ids)?;
+        Ok(album)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn albums_rename(app: State<'_, Opened>, id: i64, name: String) -> Answer {
+    go(app, move |e| albums::rename_album(&e.db, id, &name)).await
+}
+
+#[tauri::command]
+async fn albums_delete(app: State<'_, Opened>, id: i64) -> Answer {
+    go(app, move |e| albums::delete_album(&e.db, id)).await
+}
+
+#[tauri::command]
+async fn albums_add(app: State<'_, Opened>, id: i64, ids: Vec<i64>) -> Answer {
+    go(app, move |e| albums::add_to_album(&e.db, id, &ids)).await
+}
+
+#[tauri::command]
+async fn albums_remove(app: State<'_, Opened>, id: i64, ids: Vec<i64>) -> Answer {
+    go(app, move |e| albums::remove_from_album(&e.db, id, &ids)).await
+}
+
+// ---- pictures ----
+
+/// `/<photo>/<size>` as a JPEG. Pictures of unplugged drives come from the ones kept earlier.
+pub fn picture(app: &Opened, path: &str) -> Option<Vec<u8>> {
+    let mut parts = path.trim_start_matches('/').split('/');
+    let id = parts.next()?.parse().ok()?;
+    let px: u32 = parts.next()?.parse().ok().filter(|px| [480, 2048, 4096].contains(px))?;
+    let file = app.wait().as_ref().ok()?.thumb_path(id, px).ok()??;
+    std::fs::read(file).ok()
+}
+
+/// Everything but the window itself, so that the tests can run the same app without one.
+pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
+    let pictures = opened.clone();
+    let opening = opened.clone();
+    std::thread::spawn(move || {
+        let _ = opening.set(std::panic::catch_unwind(open).unwrap_or_else(|_| Err("Lumen couldn't open its library.".into())));
+    });
+    builder
+        .manage(opened)
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            app.manage(AppState { engine: Arc::new(open_engine()) });
-            Ok(())
+        .register_asynchronous_uri_scheme_protocol("lumen", move |_ctx, request, responder| {
+            let app = pictures.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let path = request.uri().path().replace("%2F", "/");
+                let (status, body) = match picture(&app, &path) {
+                    Some(jpeg) => (200, jpeg),
+                    None => (404, Vec::new()),
+                };
+                let response = tauri::http::Response::builder()
+                    .status(status)
+                    .header("Content-Type", "image/jpeg")
+                    .header("Cache-Control", if status == 200 { "max-age=600" } else { "no-store" })
+                    .body(body);
+                if let Ok(response) = response {
+                    responder.respond(response);
+                }
+            });
         })
         .invoke_handler(tauri::generate_handler![
-            state, library_items, timeline, item, on_this_day, pile_items, pile_groups, cameras, points, extent,
-            folder_detail, review, trash, log, search, events_list, event_one, albums_list, album_items, favorite_items,
-            volumes, tree, thumb_path, original_path, decide, undo, keeper, mark_extras, mark_similar, keep_all,
-            mark_folder, drives_add, drives_remove, drives_order, drives_rename, drives_pick, set_rule, scan, pause,
-            move_marked, restore, empty_trash, reveal, copy_out, index_start, clip_enable, clip_disable, fav,
-            albums_create, albums_rename, albums_delete, albums_add, albums_remove
+            pulse, state, grid, facets, item, groups, folders, folder_detail, points, extent, review, trash, log, trips, original,
+            decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, move_marked, restore, empty_trash, stop_job,
+            reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
+            index_pause, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove
         ])
+}
+
+pub fn run() {
+    setup(Builder::default(), Opened::default())
         .run(tauri::generate_context!())
-        .expect("error while running Lumen");
+        .expect("Lumen couldn't start");
 }

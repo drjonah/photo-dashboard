@@ -242,7 +242,8 @@ fn nothing_else_runs_during_a_scan_or_a_move() {
     assert!(fx.engine.restore(None).unwrap_err().to_string().contains("still being read"));
     assert!(fx.engine.remove_drive(id).is_err());
     for _ in 0..400 {
-        if fx.engine.pulse().unwrap()["scan"].is_null() {
+        let p = fx.engine.pulse().unwrap();
+        if p["scan"].is_null() && p["queue"] == json!([]) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -495,4 +496,15 @@ fn stopping_a_move_keeps_what_is_done_and_leaves_the_rest() {
     let r = mover::move_marked(&fx.engine.db, 1, false, false, &work).unwrap();
     assert_eq!((r["moved"].as_i64(), r["stopped"].as_bool()), (Some(0), Some(true)));
     assert_eq!(files(&fx.b), ["dump/x.jpg"]);
+}
+
+#[test]
+fn the_library_shows_one_of_each_photo() {
+    let fx = Fx::new();
+    let (a, b, extra) = fx.pair();
+    let show = |f: Value| ids_of(&library::grid(&fx.engine.db, "library", &f, "new").unwrap());
+    let kept = fx.row(a, "keep/x.jpg").id;
+    assert_eq!(show(json!({})), [kept]);
+    assert_eq!(show(json!({"sources": [b]})), [extra.id], "but a drive shows all it has");
+    assert_eq!(fx.engine.state().unwrap()["library"], 1);
 }

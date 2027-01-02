@@ -125,43 +125,55 @@ fn paint(a: &Art) -> RgbImage {
         Scene::Lake => 0.62,
         _ => 2.0,
     };
-    let land = |x: f32, y: f32| -> Rgb {
-        let mut c = sky(l, x, y, a.seed, aspect);
-        let ax = (x + a.shift) * aspect;
-        let layers = match a.scene {
-            Scene::Mountains => 5,
-            Scene::Lake => 3,
-            Scene::Sea => 1,
-            Scene::Dunes => 4,
-            Scene::Forest => 5,
-            Scene::City => 1,
-            Scene::Lanterns => 0,
+    let layers = match a.scene {
+        Scene::Mountains | Scene::Forest => 5,
+        Scene::Lake => 3,
+        Scene::Dunes => 4,
+        Scene::Sea | Scene::City => 1,
+        Scene::Lanterns => 0,
+    };
+    let part = |i: u32| if layers > 1 { i as f32 / (layers - 1) as f32 } else { 0.3 };
+    // How high each ridge is at `ax`. Worked out once per column, not once per pixel.
+    let ridge = |i: u32, ax: f32| -> f32 {
+        let t = part(i);
+        let base = match a.scene {
+            Scene::Lake => 0.42 + 0.17 * t,
+            Scene::Sea => 0.55,
+            Scene::Dunes => 0.52 + 0.3 * t,
+            _ => 0.42 + 0.46 * t,
         };
-        for i in 0..layers {
-            let t = if layers > 1 { i as f32 / (layers - 1) as f32 } else { 0.3 };
-            let base = match a.scene {
-                Scene::Lake => 0.42 + 0.17 * t,
-                Scene::Sea => 0.55,
-                Scene::Dunes => 0.52 + 0.3 * t,
-                _ => 0.42 + 0.46 * t,
-            };
-            let rough = match a.scene {
-                Scene::Dunes => 0.16,
-                Scene::Sea => 0.07,
-                Scene::Forest => 0.2,
-                _ => 0.34 - 0.16 * t,
-            };
-            let freq = if a.scene == Scene::Dunes { 0.9 } else { 1.5 + t };
-            let octaves = if a.scene == Scene::Dunes { 1 } else { 6 };
-            let mut top = base - rough * (fbm(ax * freq + i as f32 * 9.7, 0.5, a.seed + i * 31, octaves) - 0.35);
-            if a.scene == Scene::Forest || (a.scene == Scene::Mountains && i >= 3) {
-                // Pointed trees along the ridge.
-                let n = 26.0 - 9.0 * t;
-                let cell = (ax * n).floor();
-                let inside = (ax * n - cell - 0.5).abs() * 2.0;
-                top -= (1.0 - inside).max(0.0) * (0.035 + 0.05 * rand(cell as i32, i as i32, a.seed)) * (0.6 + t);
-            }
-            if y > top {
+        let rough = match a.scene {
+            Scene::Dunes => 0.16,
+            Scene::Sea => 0.07,
+            Scene::Forest => 0.2,
+            _ => 0.34 - 0.16 * t,
+        };
+        let freq = if a.scene == Scene::Dunes { 0.9 } else { 1.5 + t };
+        let octaves = if a.scene == Scene::Dunes { 1 } else { 6 };
+        let mut top = base - rough * (fbm(ax * freq + i as f32 * 9.7, 0.5, a.seed + i * 31, octaves) - 0.35);
+        if a.scene == Scene::Forest || (a.scene == Scene::Mountains && i >= 3) {
+            // Pointed trees along the ridge.
+            let n = 26.0 - 9.0 * t;
+            let cell = (ax * n).floor();
+            let inside = (ax * n - cell - 0.5).abs() * 2.0;
+            top -= (1.0 - inside).max(0.0) * (0.035 + 0.05 * rand(cell as i32, i as i32, a.seed)) * (0.6 + t);
+        }
+        top
+    };
+    const MARGIN: f32 = 0.2;
+    let per = a.w as f32 * 2.0 / aspect;
+    let columns = ((aspect + 2.0 * MARGIN) * per) as usize;
+    let ridges: Vec<Vec<f32>> = (0..layers).map(|i| (0..columns).map(|k| ridge(i, k as f32 / per - MARGIN)).collect()).collect();
+    let land = |x: f32, y: f32| -> Rgb {
+        let ax = (x + a.shift) * aspect;
+        let column = (((ax + MARGIN) * per).max(0.0) as usize).min(columns - 1);
+        // Only the nearest ridge that covers this spot can be seen.
+        let front = (0..layers).rev().find(|i| y > ridges[*i as usize][column]);
+        let mut c = match front {
+            None => sky(l, x, y, a.seed, aspect),
+            Some(i) => {
+                let t = part(i);
+                let top = ridges[i as usize][column];
                 let sand = a.scene == Scene::Dunes;
                 let (f, n) = if sand { (hex(0xe3b27a), hex(0x9c5a33)) } else { (far, near) };
                 let mut shade = mix(f, n, t);
@@ -174,9 +186,9 @@ fn paint(a: &Art) -> RgbImage {
                     let snow = smooth(0.05, 0.0, y - top) * smooth(0.45, 0.6, fbm(ax * 9.0, y * 14.0, a.seed + 7, 4) + 0.15);
                     shade = mix(shade, [0.96, 0.97, 1.0], snow * 0.8);
                 }
-                c = mix(shade, hex(l.sky[2]), (1.0 - t) * 0.28 * smooth(0.25, 0.0, y - top - 0.05));
+                mix(shade, hex(l.sky[2]), (1.0 - t) * 0.28 * smooth(0.25, 0.0, y - top - 0.05))
             }
-        }
+        };
         if a.scene == Scene::City {
             for row in 0..3 {
                 let n = 11.0 + row as f32 * 3.0;

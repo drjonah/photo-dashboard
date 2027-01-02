@@ -1,151 +1,197 @@
+// Everything the window can ask the engine.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+export type Decision = "keep" | "delete" | null;
+
+export type Filter = {
+  q?: string;
+  kind?: "photo" | "video" | "live" | "shot";
+  camera?: string;
+  city?: string;
+  from?: string;
+  to?: string;
+  sources?: number[];
+  place?: "yes" | "no";
+  min_size?: number;
+  safe?: boolean;
+  fav?: boolean;
+  album?: number;
+  event?: number;
+  day?: string;
+  box?: [number, number, number, number];
+};
+
+export type Sort = "new" | "old" | "big";
+
+/** A whole pile at once, as parallel lists. `days` are [date, count, places]. */
+export type Grid = {
+  ids: number[];
+  src: number[];
+  ratio: number[];
+  flags: number[];
+  color: string[];
+  secs: Record<string, number>;
+  days: [string, number, string][];
+  bytes: number;
+};
+
+export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256;
 
 export type Item = {
   id: number;
+  source: number;
+  drive: string;
+  connected: boolean;
+  original: boolean;
+  state: "ok" | "trashed";
   name: string;
-  kind: string;
-  taken?: string | null;
-  size?: number;
-  fav?: boolean;
-  live?: number;
-  shot?: number;
-  copies?: number;
-  is_extra?: number;
-  safe_extra?: number;
-  keeper?: number | null;
-  decision?: string | null;
-  protected?: number;
-  similar?: number | null;
-  offline?: boolean;
-  drive?: string;
-  path?: string;
-  camera?: string | null;
-  city?: string | null;
-  albums?: string;
-  why?: string[];
-  duration?: number | null;
-  width?: number | null;
-  height?: number | null;
-  original?: boolean;
-  offline_message?: string;
-  alike_items?: Item[];
-  album_list?: { id: number; name: string }[];
-  placeholder?: string | null;
+  rel: string;
+  dir: string;
+  kind: "photo" | "video";
+  taken: string | null;
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  size: number;
+  camera: string | null;
+  lat: number | null;
+  lon: number | null;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+  live: number;
+  edited: number;
+  shot: number;
+  copies: number;
+  is_extra: number;
+  protected: number;
+  decision: Decision;
+  placeholder: string | null;
+  fav: boolean;
+  album_list: { id: number; name: string }[];
+  labels: string[];
+  text: string;
+  parts: { id: number; name: string; kind: string; size: number }[];
+  copies_list: { id: number; drive: string; rel: string; connected: boolean; decision: Decision; protected: number }[];
+  alike_items?: number[];
 };
+
+/** A photo inside a group of copies or lookalikes. */
+export type Member = Omit<Item, "drive" | "connected" | "original" | "state" | "album_list" | "labels" | "text" | "parts" | "copies_list" | "alike_items"> & {
+  keeper: number;
+};
+export type Group = { key: string; items: Member[]; similar?: boolean };
 
 export type Drive = {
   id: number;
   name: string;
   items: number;
   connected: boolean;
-  path?: string | null;
   writable: boolean;
-  last_scan?: string | null;
-  scan_state: string;
-  error?: string | null;
+  whole: boolean;
+  internal: boolean;
+  path: string | null;
+  kinds: { dup: number; shot: number; rest: number };
+  last_scan: string | null;
+  scan_state: "new" | "scanning" | "paused" | "done" | "failed";
+  error: string | null;
   unreadable: number;
   total: number;
   used: number;
-  kinds?: { dup: number; shot: number; rest: number };
-  scan?: { phase: string; done: number; total: number; errors: number } | null;
 };
+
+export type Sum = { count: number; bytes: number };
+export type Pile = "dup" | "sim" | "shot" | "rest";
+export type Album = { id: number; name: string; count: number; covers: number[] };
 
 export type State = {
-  drives: Drive[];
-  piles: Record<string, { count: number; bytes: number }>;
-  library: number;
-  trash: { count?: number; bytes?: number; items?: Item[] } | Item[] | Record<string, unknown>;
-  can_undo: boolean;
-  albums: { id: number; name: string; count: number }[];
-  favorites: number;
-  clip: { enabled: boolean; ready: boolean; download_label: string };
-  index: { running: boolean; pending: number; photos: number; vision: number };
-  folders: { source: number; dir: string; total: number; clear: number; bytes: number }[];
-  sample: boolean;
   rev: number;
+  drives: Drive[];
+  piles: Record<Pile | "marked", Sum>;
+  library: number;
+  trash: Sum;
+  can_undo: boolean;
+  albums: Album[];
+  favorites: number;
+  trips: number;
+  analysis_left: number;
+  sample: boolean;
 };
+
+export type Job = { label: string; done: number; total: number; bytes: number; read: number };
+export type Pulse = {
+  rev: number;
+  scan: { drive: number; stopping: boolean; status: { phase: string; done: number; total: number; errors: number } | null } | null;
+  queue: number[];
+  job: Job | null;
+  index: { running: boolean; paused: boolean; done: number; total: number };
+};
+
+export type Trip = { id: number; kind: "trip" | "event"; name: string; start: string; end: string; place: string | null; country: string | null; cover: number; count: number };
+export type FolderMatch = { source: number; dir: string; total: number; clear: number; bytes: number; keeper_source: number; keeper_dir: string; keeper_folders: number };
+export type FolderPair = { item: Member; keeper: Member | null; why: "copy" | "only" | "protected" | "kept" };
+export type Point = { lat: number; lon: number; n: number; id: number; city: string | null; box: [number, number, number, number] };
+export type Review = Record<"copy" | "last" | "last_shot" | "waiting", Sum & { ids: number[] }> & { need: number[] };
+export type Trash = Record<"all" | "copies" | "last" | "waiting", Sum> & { last_ids: number[] };
+export type Held = { id: number; path: string; why: string };
+export type Result = { moved?: number; restored?: number; deleted?: number; bytes?: number; held: Held[]; held_count: number; stopped: boolean };
+export type LogRow = { id: number; at: string; action: string; drive: string; path: string; size: number; detail: string };
+export type Folder = { name: string; dir: string; rule: "skip" | "protect" | null; from_above: "skip" | "protect" | null; items: number };
+export type Volume = { name: string; path: string; total: number; used: number; added: boolean };
+export type Facets = { cameras: [string | null, number][]; cities: [string | null, number][]; years: [string | null, number][] };
+
+const call = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
 
 export const api = {
-  state: () => invoke<State>("state"),
-  library: (q = "", offset = 0, limit = 120, day?: string) =>
-    invoke<{ items: Item[]; total: number }>("library_items", { q, offset, limit, day }),
-  timeline: (q = "") => invoke<{ years: any[]; total: number }>("timeline", { q }),
-  item: (id: number) => invoke<Item>("item", { id }),
-  onThisDay: () => invoke<{ years: { year: string; count: number; items: Item[] }[]; total: number }>("on_this_day", {}),
-  pileItems: (pile: string, offset = 0, limit = 120, filter: Record<string, unknown> = {}, sort = "big") =>
-    invoke<{ items: Item[]; total: number }>("pile_items", { pile, filter, sort, offset, limit }),
-  pileGroups: (pile: string, offset = 0, limit = 40, filter: Record<string, unknown> = {}, sort = "big") =>
-    invoke<{ groups: { key: string; items: Item[]; similar?: boolean }[]; total: number }>("pile_groups", {
-      pile, filter, sort, offset, limit,
-    }),
-  search: (q: string, limit = 120) => invoke<{ items: Item[]; total: number; query: string }>("search", { q, limit }),
-  events: () => invoke<{ trips: any[]; events: any[] }>("events_list"),
-  event: (id: number) => invoke<any>("event_one", { id }),
-  albums: () => invoke<{ albums: { id: number; name: string; count: number }[] }>("albums_list"),
-  albumItems: (id: number) => invoke<{ items: Item[]; total: number }>("album_items", { id }),
-  favorites: () => invoke<{ items: Item[]; total: number }>("favorite_items"),
-  review: () => invoke<any>("review"),
-  trash: () => invoke<any>("trash"),
-  log: () => invoke<any[]>("log"),
-  volumes: () => invoke<any[]>("volumes"),
-  tree: (source: number, dir = "") => invoke<any>("tree", { source, dir }),
-  cameras: (pile: string) => invoke<any[]>("cameras", { pile }),
-  points: (pile: string, cell = 1) => invoke<any[]>("points", { pile, filter: {}, cell }),
-  folder: (source: number, dir: string) => invoke<any>("folder_detail", { source, dir, limit: 60 }),
-  thumb: (id: number, px = 480) => invoke<string | null>("thumb_path", { id, px }),
-  original: (id: number) => invoke<{ path?: string; kind?: string; online: boolean; error?: string }>("original_path", { id }),
-  decide: (ids: number[], decision: string | null, all_copies = false) =>
-    invoke("decide", { ids, decision, allCopies: all_copies }),
-  undo: () => invoke("undo"),
-  keeper: (id: number, similar = false) => invoke("keeper", { id, similar }),
-  markExtras: (keys: string[]) => invoke("mark_extras", { keys }),
-  markSimilar: (key: string) => invoke("mark_similar", { key }),
-  keepAll: (key: string) => invoke("keep_all", { key }),
-  markFolder: (source: number, dir: string) => invoke("mark_folder", { source, dir }),
-  addDrive: (path: string, name?: string) => invoke("drives_add", { path, name }),
-  removeDrive: (id: number) => invoke("drives_remove", { id }),
-  orderDrives: (ids: number[]) => invoke("drives_order", { ids }),
-  renameDrive: (id: number, name: string) => invoke("drives_rename", { id, name }),
-  pickDrive: () => invoke<{ path: string | null }>("drives_pick"),
-  setRule: (source: number, dir: string, rule: string | null) => invoke("set_rule", { source, dir, rule: rule || null }),
-  scan: (id: number) => invoke("scan", { id }),
-  pause: (id: number) => invoke("pause", { id }),
-  move: (expected: number, allow_last = false, allow_shots = false) =>
-    invoke("move_marked", { expected, allowLast: allow_last, allowShots: allow_shots }),
-  restore: (ids?: number[]) => invoke("restore", { ids }),
-  empty: (expected: number, allow_last = false) => invoke("empty_trash", { expected, allowLast: allow_last }),
-  reveal: (id: number) => invoke("reveal", { id }),
-  copy: (id: number) => invoke("copy_out", { id }),
-  indexStart: () => invoke("index_start"),
-  clipEnable: () => invoke("clip_enable"),
-  clipDisable: () => invoke("clip_disable"),
-  fav: (id: number) => invoke("fav", { id, toggle: true }),
-  createAlbum: (name: string) => invoke("albums_create", { name }),
-  renameAlbum: (id: number, name: string) => invoke("albums_rename", { id, name }),
-  deleteAlbum: (id: number) => invoke("albums_delete", { id }),
-  addToAlbum: (id: number, ids: number[]) => invoke("albums_add", { id, ids }),
+  pulse: () => call<Pulse>("pulse"),
+  state: () => call<State>("state"),
+  grid: (pile: string, filter: Filter, sort: Sort) => call<Grid>("grid", { pile, filter, sort }),
+  facets: (pile: string, filter: Filter) => call<Facets>("facets", { pile, filter }),
+  item: (id: number) => call<Item>("item", { id }),
+  groups: (similar: boolean, filter: Filter, sort: Sort, offset: number, limit: number) =>
+    call<{ total: number; groups: Group[] }>("groups", { similar, filter, sort, offset, limit }),
+  folders: () => call<FolderMatch[]>("folders"),
+  folderDetail: (source: number, dir: string, limit: number) =>
+    call<FolderMatch & { pairs: FolderPair[] }>("folder_detail", { source, dir, limit }),
+  points: (filter: Filter, cell: number) => call<Point[]>("points", { filter, cell }),
+  extent: (filter: Filter) => call<{ total: number; n: number; west: number; south: number; east: number; north: number }>("extent", { filter }),
+  review: () => call<Review>("review"),
+  trash: () => call<Trash>("trash"),
+  log: () => call<LogRow[]>("log"),
+  trips: () => call<Trip[]>("trips"),
+  original: (id: number) => call<{ path: string; kind: string }>("original", { id }),
+  decide: (ids: number[], decision: Decision, allCopies = false) => call<number>("decide", { ids, decision, allCopies }),
+  undo: () => call<number>("undo"),
+  markExtras: (keys: string[]) => call<number>("mark_extras", { keys }),
+  /** The one to keep of a group of copies or lookalikes. */
+  keeper: (id: number, similar: boolean) => call<void>("keeper", { id, similar }),
+  markSimilar: (key: string) => call<number>("mark_similar", { key }),
+  keepAll: (key: string) => call<number>("keep_all", { key }),
+  markFolder: (source: number, dir: string) => call<number>("mark_folder", { source, dir }),
+  move: (expected: number, allowLast: boolean, allowShots: boolean) => call<Result>("move_marked", { expected, allowLast, allowShots }),
+  restore: (ids: number[] | null) => call<Result>("restore", { ids }),
+  empty: (copies: number, last: number | null) => call<Result>("empty_trash", { copies, last }),
+  stopJob: () => call<void>("stop_job"),
+  reveal: (id: number) => call<void>("reveal", { id }),
+  copyOut: (ids: number[]) => call<{ copied: number; folder: string } | null>("copy_out", { ids }),
+  volumes: () => call<Volume[]>("volumes"),
+  tree: (source: number, dir: string) => call<{ dir: string; folders: Folder[]; connected: boolean; unread: boolean }>("tree", { source, dir }),
+  addDrive: (path: string | null) => call<{ id: number } | null>("drives_add", { path }),
+  removeDrive: (id: number) => call<void>("drives_remove", { id }),
+  orderDrives: (ids: number[]) => call<void>("drives_order", { ids }),
+  renameDrive: (id: number, name: string) => call<void>("drives_rename", { id, name }),
+  setRule: (source: number, dir: string, rule: string | null) => call<{ rescan: boolean }>("set_rule", { source, dir, rule }),
+  scan: (id: number) => call<void>("scan", { id }),
+  pause: (id: number) => call<void>("pause", { id }),
+  pauseIndex: (on: boolean) => call<void>("index_pause", { on }),
+  fav: (ids: number[], on: boolean) => call<void>("fav", { ids, on }),
+  createAlbum: (name: string, ids: number[]) => call<{ id: number; name: string }>("albums_create", { name, ids }),
+  renameAlbum: (id: number, name: string) => call<void>("albums_rename", { id, name }),
+  deleteAlbum: (id: number) => call<void>("albums_delete", { id }),
+  addToAlbum: (id: number, ids: number[]) => call<void>("albums_add", { id, ids }),
+  removeFromAlbum: (id: number, ids: number[]) => call<void>("albums_remove", { id, ids }),
 };
 
-const thumbs = new Map<string, string>();
-
-export async function thumbUrl(id: number, px = 480): Promise<string | null> {
-  const key = `${id}:${px}`;
-  if (thumbs.has(key)) return thumbs.get(key)!;
-  const path = await api.thumb(id, px);
-  if (!path) return null;
-  const url = convertFileSrc(path);
-  thumbs.set(key, url);
-  return url;
-}
-
-export function fileUrl(path: string): string {
-  return convertFileSrc(path);
-}
-
-export function bytes(n: number | undefined): string {
-  const v = n || 0;
-  if (v >= 1e9) return `${(v / 1e9).toFixed(1)} GB`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)} MB`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(0)} KB`;
-  return `${v} B`;
-}
+/** A picture of a photo or video: 480 for grids, 2048 to look at, 4096 when zoomed in. */
+export const pic = (id: number, px: 480 | 2048 | 4096 = 480) => convertFileSrc(`${id}/${px}`, "lumen");
+export const fileUrl = (path: string) => convertFileSrc(path);

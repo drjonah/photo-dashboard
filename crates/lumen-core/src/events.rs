@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use crate::db::Db;
 use crate::error::{Error, Result};
-use crate::library::ITEM;
+use crate::library::ONE;
 
 /// The most common value. A tie goes to the one seen first, so names don't change between runs.
 fn most_common<T: Eq + std::hash::Hash + Clone>(items: impl Iterator<Item = T>) -> Option<T> {
@@ -210,7 +210,7 @@ pub fn group(mut photos: Vec<Photo>) -> Value {
 fn load(db: &Db) -> Result<Vec<Photo>> {
     db.with(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT id, taken, city, region, country, lat, lon, kind, name FROM files WHERE {ITEM} ORDER BY taken, id"
+            "SELECT id, taken, city, region, country, lat, lon, kind, name FROM files WHERE {ONE} ORDER BY taken, id"
         ))?;
         let mut photos = Vec::new();
         for r in stmt.query_map([], |r| {
@@ -239,7 +239,7 @@ fn signature(db: &Db) -> Result<String> {
     db.with(|c| {
         let mut h = Sha256::new();
         let mut stmt = c.prepare(&format!(
-            "SELECT id, taken, city, lat, lon, state FROM files WHERE {ITEM} ORDER BY id"
+            "SELECT id, taken, city, lat, lon, state FROM files WHERE {ONE} ORDER BY id"
         ))?;
         for r in stmt.query_map([], |r| {
             Ok(format!(
@@ -355,7 +355,7 @@ pub fn one(db: &Db, eid: i64) -> Result<Value> {
             })
             .map_err(|_| Error::msg("That trip or event is gone."))?;
         let mut stmt = c.prepare(&format!(
-            "SELECT e.file FROM event_items e JOIN files f ON f.id=e.file WHERE e.event=?1 AND {ITEM} ORDER BY f.taken, f.id"
+            "SELECT e.file FROM event_items e JOIN files f ON f.id=e.file WHERE e.event=?1 AND {ONE} ORDER BY f.taken, f.id"
         ))?;
         let ids: Vec<i64> = stmt.query_map([eid], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         item["count"] = json!(ids.len());

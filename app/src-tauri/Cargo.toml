@@ -14,9 +14,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 lumen-core = { workspace = true }
-tauri = { version = "2", features = ["protocol-asset", "devtools"] }
-tauri-plugin-opener = "2"
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-chrono = { workspace = true }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }

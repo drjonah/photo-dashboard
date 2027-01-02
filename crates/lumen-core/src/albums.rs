@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use crate::db::{now, Db};
 use crate::error::{Error, Result};
-use crate::library::{file_from_row, FileRow, ITEM};
+use crate::library::{file_from_row, FileRow, ITEM, ONE};
 
 pub fn content_key(row: &FileRow) -> Option<String> {
     if let Some(full) = &row.full {
@@ -172,7 +172,7 @@ pub fn list_albums(db: &Db) -> Result<Vec<Value>> {
             stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
         let mut out = Vec::new();
         for (id, name, created) in albums {
-            let mut stmt = c.prepare(&format!("SELECT id FROM files WHERE {ITEM} AND {} ORDER BY taken DESC, id DESC", in_album(id)))?;
+            let mut stmt = c.prepare(&format!("SELECT id FROM files WHERE {ONE} AND {} ORDER BY taken DESC, id DESC", in_album(id)))?;
             let ids: Vec<i64> = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             out.push(json!({"id": id, "name": name, "count": ids.len(), "covers": ids.iter().take(4).collect::<Vec<_>>(), "created": created}));
         }
