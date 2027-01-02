@@ -33,8 +33,9 @@ struct Near {
     open: [f64; 2],
 }
 
-/// Eyes that are less high than this share of their width, on average, are closed.
-const CLOSED: f64 = 0.14;
+/// Both eyes are closed when neither is higher than this share of its width. Measured on 361 pictures
+/// of 35 made-up people: closed eyes were at most 0.089, and laughing ones at least 0.109.
+const CLOSED: f64 = 0.1;
 /// Faces lower than this share of the picture are people in the background.
 const SMALLEST: f64 = 0.05;
 /// So are faces this much smaller than the largest one.
@@ -229,7 +230,7 @@ fn line_up(shots: &[Shot]) -> Vec<Vec<Option<usize>>> {
 }
 
 fn closed(f: &Near) -> bool {
-    (f.open[0] + f.open[1]) / 2.0 < CLOSED
+    f.open[0].max(f.open[1]) < CLOSED
 }
 
 // ---- what the app shows ----
