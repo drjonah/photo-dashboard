@@ -152,12 +152,12 @@ fn nearly_equal_shots_are_left_to_the_other_rules() {
 
 #[test]
 fn the_dull_pile_leaves_out_people_favorites_and_albums() {
-    let (fx, ids) = Fx::new(6);
+    let (fx, ids) = Fx::new(8);
     for (i, id) in ids.iter().enumerate() {
-        fx.set(*id, &format!("phash='{:016x}808080'", 0xfffu64 << (i * 10)));
+        fx.set(*id, &format!("phash='{:016x}808080'", 0xfffu64 << (i * 7)));
     }
     library::regroup_similar(&fx.engine.db).unwrap();
-    assert_eq!((fx.pile("sim"), fx.pile("rest")), (0, 6));
+    assert_eq!((fx.pile("sim"), fx.pile("rest")), (0, 8));
     let dull = Quality { utility: true, ..q(0.1, 9.0) };
     fx.score(ids[0], dull);
     fx.score(ids[1], q(-0.8, 9.0));
@@ -167,7 +167,11 @@ fn the_dull_pile_leaves_out_people_favorites_and_albums() {
     fx.score(ids[4], dull);
     fx.set(ids[4], "albums='Trip'");
     fx.score(ids[5], q(0.2, 9.0));
-    assert_eq!((fx.pile("dull"), fx.pile("rest")), (2, 6));
+    // Someone seen from behind has no face to find.
+    fx.score(ids[6], Quality { people: 1, ..q(-0.9, 1.0) });
+    fx.score(ids[7], q(-0.9, 1.0));
+    fx.set(ids[7], "labels='beach, child, sky'");
+    assert_eq!((fx.pile("dull"), fx.pile("rest")), (2, 8));
     let got = library::grid(&fx.engine.db, "dull", &json!({}), "weak").unwrap();
     assert_eq!(got["ids"], json!([ids[1], ids[0]]), "weakest first");
     assert!(fx.drive.join("0.jpg").exists());

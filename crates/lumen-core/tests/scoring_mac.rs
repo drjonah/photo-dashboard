@@ -45,6 +45,10 @@ fn the_sharp_shot_is_kept_over_a_blurred_one() {
         let at = std::time::Instant::now();
         println!("{name}: {:?} in {:?}", vision::score(&media().join(name)).unwrap(), at.elapsed());
     }
+    let child = vision::analyze(&media().join("beach_sunset_child.jpg"), "photo").unwrap();
+    println!("child labels: {}", child.labels);
+    let noticed = child.quality.unwrap().people > 0 || vision::labels_text(&child.labels).split(", ").any(|l| l == "people" || l == "child");
+    assert!(noticed, "a child seen from behind wasn't noticed");
     let tmp = tempfile::tempdir().unwrap();
     let drive = tmp.path().join("A");
     std::fs::create_dir_all(&drive).unwrap();

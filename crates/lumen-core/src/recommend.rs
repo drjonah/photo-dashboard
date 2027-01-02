@@ -14,6 +14,8 @@ pub struct Quality {
     pub score: Option<f64>,
     /// A practical picture, such as a receipt, rather than a memory.
     pub utility: bool,
+    /// People seen at all, also from behind.
+    pub people: i64,
     pub faces: i64,
     /// How clear the faces are, from 0 to 1. Only comparable between shots of the same people.
     pub face: Option<f64>,
@@ -29,40 +31,43 @@ const FACE_WEIGHT: f64 = 0.6;
 const SHARP_WEIGHT: f64 = 0.3;
 /// At or below this, a picture counts as weak even when it isn't a practical one.
 const WEAK: f64 = -0.5;
+const PEOPLE: &[&str] = &["people", "adult", "child", "baby", "teen", "crowd"];
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS scores(
   file INTEGER PRIMARY KEY, quick TEXT NOT NULL, score REAL, utility INTEGER NOT NULL DEFAULT 0,
-  faces INTEGER NOT NULL DEFAULT 0, face REAL, sharp REAL);
+  people INTEGER NOT NULL DEFAULT 0, faces INTEGER NOT NULL DEFAULT 0, face REAL, sharp REAL);
 CREATE INDEX IF NOT EXISTS s_quick ON scores(quick);";
 
 /// Photos that are weak or only practical. People, favorites and album photos are left out,
 /// because a score can't tell what a picture means to someone.
 pub fn dull_sql() -> String {
+    // Two ways of noticing people, because either one can miss someone.
+    let labels: String = PEOPLE.iter().map(|w| format!(" AND instr(', '||ifnull(labels,'')||',', ', {w},')=0")).collect();
     format!(
-        "kind='photo' AND fav=0 AND albums='' AND id IN (SELECT s.file FROM scores s WHERE s.quick=files.quick AND s.faces=0 AND (s.utility=1 OR s.score<={WEAK}))"
+        "kind='photo' AND fav=0 AND albums=''{labels} AND id IN (SELECT s.file FROM scores s WHERE s.quick=files.quick AND s.faces=0 AND s.people=0 AND (s.utility=1 OR s.score<={WEAK}))"
     )
 }
 
 pub fn save(c: &Connection, file: i64, quick: &str, q: &Quality) -> Result<()> {
     c.execute(
-        "INSERT OR REPLACE INTO scores(file,quick,score,utility,faces,face,sharp) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![file, quick, q.score, q.utility, q.faces, q.face, q.sharp],
+        "INSERT OR REPLACE INTO scores(file,quick,score,utility,people,faces,face,sharp) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![file, quick, q.score, q.utility, q.people, q.faces, q.face, q.sharp],
     )?;
     Ok(())
 }
 
 fn read(r: &rusqlite::Row) -> rusqlite::Result<Quality> {
-    Ok(Quality { score: r.get(0)?, utility: r.get(1)?, faces: r.get(2)?, face: r.get(3)?, sharp: r.get(4)? })
+    Ok(Quality { score: r.get(0)?, utility: r.get(1)?, people: r.get(2)?, faces: r.get(3)?, face: r.get(4)?, sharp: r.get(5)? })
 }
 
 /// What is known about these exact contents, from any drive.
 pub fn known(c: &Connection, quick: &str) -> Result<Option<Quality>> {
-    Ok(c.query_row("SELECT score, utility, faces, face, sharp FROM scores WHERE quick=?1 LIMIT 1", [quick], read).optional()?)
+    Ok(c.query_row("SELECT score, utility, people, faces, face, sharp FROM scores WHERE quick=?1 LIMIT 1", [quick], read).optional()?)
 }
 
 pub fn for_rows(c: &Connection, rows: &[FileRow]) -> Result<HashMap<i64, Quality>> {
     let mut out = HashMap::new();
-    let mut stmt = c.prepare_cached("SELECT score, utility, faces, face, sharp FROM scores WHERE file=?1 AND quick=?2")?;
+    let mut stmt = c.prepare_cached("SELECT score, utility, people, faces, face, sharp FROM scores WHERE file=?1 AND quick=?2")?;
     for r in rows {
         if let Some(q) = stmt.query_row(params![r.id, r.quick], read).optional()? {
             out.insert(r.id, q);
@@ -73,7 +78,7 @@ pub fn for_rows(c: &Connection, rows: &[FileRow]) -> Result<HashMap<i64, Quality
 
 /// Why a photo is in the dull pile.
 pub fn dull_reason(q: &Quality) -> Option<&'static str> {
-    if q.faces > 0 {
+    if q.faces > 0 || q.people > 0 {
         None
     } else if q.utility {
         Some("Looks practical, not like a memory")

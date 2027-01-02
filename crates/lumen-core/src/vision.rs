@@ -47,15 +47,18 @@ fn scores(image: &objc2_core_graphics::CGImage) -> Result<Quality> {
     use objc2::rc::Retained;
     use objc2::AllocAnyThread;
     use objc2_foundation::{NSArray, NSDictionary};
-    use objc2_vision::{VNCalculateImageAestheticsScoresRequest, VNDetectFaceCaptureQualityRequest, VNImageRequestHandler};
+    use objc2_vision::{VNCalculateImageAestheticsScoresRequest, VNDetectFaceCaptureQualityRequest, VNDetectHumanRectanglesRequest, VNImageRequestHandler};
 
     unsafe {
         let handler = VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), image, &NSDictionary::new());
         let looks = VNCalculateImageAestheticsScoresRequest::new();
         let faces = VNDetectFaceCaptureQualityRequest::new();
+        let people = VNDetectHumanRectanglesRequest::new();
+        people.setUpperBodyOnly(false);
         let requests = NSArray::from_retained_slice(&[
             Retained::into_super(Retained::into_super(looks.clone())),
             Retained::into_super(Retained::into_super(faces.clone())),
+            Retained::into_super(Retained::into_super(people.clone())),
         ]);
         handler.performRequests_error(&requests).map_err(|e| Error::msg(e.to_string()))?;
         let Some(seen) = looks.results().and_then(|r| r.firstObject()) else {
@@ -72,6 +75,7 @@ fn scores(image: &objc2_core_graphics::CGImage) -> Result<Quality> {
         Ok(Quality {
             score: Some(seen.overallScore() as f64),
             utility: seen.isUtility(),
+            people: people.results().map_or(0, |r| r.len() as i64),
             faces: clear.len() as i64,
             face: (!clear.is_empty()).then(|| clear.iter().sum::<f64>() / clear.len() as f64),
             sharp: crate::decode::mac::to_rgb(image).as_ref().and_then(crate::recommend::sharpness),
