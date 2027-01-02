@@ -178,6 +178,8 @@ fn the_dull_pile_leaves_out_people_favorites_and_albums() {
     let mut want = vec![ids[0], ids[1]];
     want.sort();
     assert_eq!(got, want);
+    let some = library::peek(&fx.engine.db, "rest", &json!({}), 3).unwrap();
+    assert_eq!(some["ids"].as_array().unwrap().len(), 3, "a look into a pile is only a look");
     let why = |id: i64| lumen_core::browse::item(&fx.engine.db, id).unwrap()["why"].clone();
     assert_eq!((why(ids[0]), why(ids[1]), why(ids[2])), (json!("Looks practical, not like a memory"), json!("Low picture quality"), Value::Null));
     assert!(fx.drive.join("0.jpg").exists());

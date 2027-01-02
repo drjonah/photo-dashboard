@@ -3,8 +3,8 @@
 import type { Grid } from "./api";
 
 export const GAP = 4;
-const HEAD = 42;
-const BETWEEN = 22;
+const HEAD = 38;
+const BETWEEN = 18;
 
 export type Head = { x: number; y: number; w: number; day: string; places: string; from: number; count: number };
 export type Layout = { x: Float64Array; y: Float64Array; w: Float32Array; h: Float32Array; heads: Head[]; height: number };

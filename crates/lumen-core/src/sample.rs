@@ -553,7 +553,16 @@ pub fn build(dir: &Path) -> Result<[(PathBuf, &'static str); 3]> {
         film(&s.path, &s.path.with_extension("MOV"), 2, s)?;
     }
     for (i, s) in pick("Sydney").step_by(7).chain(pick("San Diego").step_by(11)).take(5).enumerate() {
-        film(&s.path, &s.path.with_file_name(format!("IMG_{}.MOV", 5200 + i)), 9 + i as u32, s)?;
+        let video = s.path.with_file_name(format!("IMG_{}.MOV", 5200 + i));
+        film(&s.path, &video, 9 + i as u32, s)?;
+        // Some were sent to someone, which made them smaller.
+        if i < 2 && video.is_file() {
+            let sent = old.join(format!("WhatsApp Video/VID-WA{:04}.mp4", 31 + i));
+            fs::create_dir_all(sent.parent().unwrap_or(&old))?;
+            if ff(&["-i".as_ref(), video.as_os_str(), "-vf".as_ref(), "scale=640:-2".as_ref(), "-map_metadata".as_ref(), "-1".as_ref(), sent.as_os_str()]) {
+                stamp(&sent, s.when + Duration::days(1))?;
+            }
+        }
     }
     // An old phone backup that repeats most of two folders, a second copy of half of Japan, and a
     // few pictures saved twice.

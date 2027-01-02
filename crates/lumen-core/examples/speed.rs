@@ -63,6 +63,7 @@ fn main() {
     time("open the library, one city", || library::grid(db, "library", &json!({"city": "Tokyo"}), "new").unwrap());
     time("search", || library::grid(db, "library", &json!({"q": "tokyo 2018"}), "new").unwrap());
     time("filter choices", || library::facets(db, "library", &none).unwrap());
+    time("months", || library::months(db, &none).unwrap());
     time("sidebar counts", || engine.state().unwrap());
     time("what is running (asked all the time)", || engine.pulse().unwrap());
     time("first page of duplicates", || library::groups_filtered(db, false, &none, "size", 0, 40).unwrap());

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, ALIKE, KEPT, PHONE_ONLY, type Held, type PhoneKind, type PhoneResult, type PhoneShow, type Sort } from "../api";
 import { bytes, count, num } from "../format";
+import { SizeSlider, SortMenu } from "../Filters";
 import { PhotoGrid } from "../Grid";
-import { Page, sum } from "../Page";
+import { Page, Selected, sum } from "../Page";
 import { act, pulse, say, state, useAsk, usePref, useStore } from "../store";
-import { Confirm, Empty, Icon, IconButton, Menu, MenuItem, Segments } from "../ui";
+import { Confirm, Empty, Icon, Menu, MenuItem, Segments } from "../ui";
 import { LeftAlone } from "./Staging";
 
 const kinds: Record<PhoneKind, string> = { all: "Photos and videos", photo: "Photos", video: "Videos" };
-const sorts: Record<Sort, string> = { new: "Newest first", old: "Oldest first", big: "Largest first" };
 const nothing: Record<PhoneShow, string> = {
   all: "No photos on this iPhone",
   only: "Everything here is on a drive",
@@ -28,13 +28,13 @@ export function told(r: PhoneResult): string | null {
 }
 
 /** Where to copy to: a drive in the list, or any folder. */
-export function CopyMenu({ ids, children, className = "btn", onDone }: { ids: number[]; children: ReactNode; className?: string; onDone?: (r: PhoneResult) => void }) {
+export function CopyMenu({ ids, children, className = "btn", up, onDone }: { ids: number[]; children: ReactNode; className?: string; up?: boolean; onDone?: (r: PhoneResult) => void }) {
   const drives = useStore(state)?.drives.filter((d) => d.connected && d.writable) ?? [];
   const busy = !!useStore(pulse)?.job;
   const copy = (source: number | null) => act(() => api.phoneCopy(ids, source), (r) => r && told(r)).then((r) => r && onDone?.(r));
   if (busy || !ids.length) return <button className={className} disabled>{children}</button>;
   return (
-    <Menu className={className} align="right" title="Copy to" label={children}>
+    <Menu className={className} align="right" up={up} title="Copy to" label={children}>
       {(close) => (
         <>
           {drives.map((d) => <MenuItem key={d.id} note={`${bytes(d.total - d.used)} free`} onClick={() => (close(), copy(d.id))}>{d.name}</MenuItem>)}
@@ -111,34 +111,28 @@ function Roll({ name, rev, left }: { name: string; rev: number; left: number }) 
     <Page
       title={name}
       sub={left ? `Comparing with your drives, ${num(left)} left` : sum(all.count, all.bytes)}
-      tools={ids.length ? (
-        <div className="tools picked">
-          <IconButton icon="close" label="Clear selection (Esc)" onClick={clear} />
-          <b>{num(ids.length)} selected</b>
-          {mine.ids.length < ids.length && <small>{num(ids.length - mine.ids.length)} without a copy</small>}
-          <span className="grow" />
-          <CopyMenu ids={ids} onDone={done}><Icon name="copyout" size={15} />Copy to<Icon name="down" size={12} /></CopyMenu>
+      tools={
+        <>
+          <Segments value={show} onChange={setShow} options={[
+            tab("all", "All", all.count), tab("only", "Only here", sums.only.count), tab("drive", "On a drive", sums.drive.count),
+            ...(sums.alike.count ? [tab("alike", "Similar", sums.alike.count)] : []),
+          ]} />
+          <Menu className="btn quiet" align="right" on={kind !== "all"} label={<><Icon name="filter" size={16} />{kind === "all" ? "Filter" : kinds[kind]}</>}>
+            {(close) => (Object.keys(kinds) as PhoneKind[]).map((k) => <MenuItem key={k} on={kind === k} onClick={() => (setKind(k), close())}>{kinds[k]}</MenuItem>)}
+          </Menu>
+          <SortMenu sort={sort} onSort={setSort} />
+          <SizeSlider size={size} onSize={setSize} />
+        </>
+      }
+      bar={ids.length > 0 && (
+        <Selected count={ids.length} note={mine.ids.length < ids.length && `${num(ids.length - mine.ids.length)} without a copy`} onClear={clear}>
+          <CopyMenu ids={ids} up onDone={done}><Icon name="copyout" size={15} />Copy to</CopyMenu>
           {grid.can_delete && (
             <Confirm className="btn del" hot="d" disabled={busy || !mine.ids.length} title={mine.ids.length ? "Delete from the iPhone (D)" : "Copy them to a drive first"} ask="They go from the iPhone for good." yes={`Delete ${num(mine.ids.length)}`} onYes={() => remove(mine.ids)}>
               <Icon name="trash" size={15} />Delete {mine.ids.length > 0 && num(mine.ids.length)}
             </Confirm>
           )}
-        </div>
-      ) : (
-        <div className="tools">
-          <Segments value={show} onChange={setShow} options={[
-            tab("all", "All", all.count), tab("only", "Only here", sums.only.count), tab("drive", "On a drive", sums.drive.count),
-            ...(sums.alike.count ? [tab("alike", "Similar", sums.alike.count)] : []),
-          ]} />
-          <Menu on={kind !== "all"} label={<>{kinds[kind]}<Icon name="down" size={12} /></>}>
-            {(close) => (Object.keys(kinds) as PhoneKind[]).map((k) => <MenuItem key={k} on={kind === k} onClick={() => (setKind(k), close())}>{kinds[k]}</MenuItem>)}
-          </Menu>
-          <span className="grow" />
-          <Menu align="right" className="chip quiet sort" title={sorts[sort]} label={<><Icon name="sort" size={15} /><span>{sorts[sort]}</span><Icon name="down" size={12} /></>}>
-            {(close) => (Object.keys(sorts) as Sort[]).map((s) => <MenuItem key={s} on={sort === s} onClick={() => (setSort(s), close())}>{sorts[s]}</MenuItem>)}
-          </Menu>
-          <input className="size" type="range" min={100} max={360} value={size} aria-label="Photo size" title="Photo size" onChange={(e) => setSize(+e.target.value)} />
-        </div>
+        </Selected>
       )}
     >
       {grid.ids.length > 0 && (

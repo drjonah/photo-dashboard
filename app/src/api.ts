@@ -1,7 +1,7 @@
 // Everything the window can ask the engine.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-export type Decision = "keep" | "delete" | null;
+export type Decision = "keep" | "delete" | "later" | null;
 
 export type Filter = {
   q?: string;
@@ -12,6 +12,8 @@ export type Filter = {
   to?: string;
   sources?: number[];
   place?: "yes" | "no";
+  /** Like 2024-07, 2024 when only the year is known, or empty for photos without a date. */
+  month?: string;
   min_size?: number;
   safe?: boolean;
   fav?: boolean;
@@ -38,7 +40,7 @@ export type Grid = {
   bytes: number;
 };
 
-export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256, PHONE_ONLY = 512;
+export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256, PHONE_ONLY = 512, CLIP = 1024;
 
 export type Item = {
   id: number;
@@ -52,6 +54,8 @@ export type Item = {
   dir: string;
   kind: "photo" | "video";
   taken: string | null;
+  /** What the date is guessed from, when the photo doesn't say. */
+  dated: string | null;
   width: number | null;
   height: number | null;
   duration: number | null;
@@ -63,6 +67,8 @@ export type Item = {
   region: string | null;
   country: string | null;
   live: number;
+  /** It is the clip of a live photo, and not a video of its own. */
+  clip: boolean;
   edited: number;
   shot: number;
   copies: number;
@@ -115,7 +121,7 @@ export type Drive = {
 };
 
 export type Sum = { count: number; bytes: number };
-export type Pile = "dup" | "sim" | "shot" | "ideas" | "rest";
+export type Pile = "dup" | "sim" | "shot" | "live" | "ideas" | "rest";
 export type Album = { id: number; name: string; count: number; covers: number[] };
 
 /** Someone in the photos. Without a name, `maybe` is who it could be. */
@@ -126,7 +132,7 @@ export type Person = { id: number; name: string | null; count: number; face: num
 export type State = {
   rev: number;
   drives: Drive[];
-  piles: Record<Pile | "marked", Sum>;
+  piles: Record<Pile | "marked" | "later", Sum>;
   library: number;
   hide_shots: boolean;
   trash: Sum;
@@ -186,12 +192,14 @@ export type Pulse = {
   people: Model;
 };
 
+/** A month of "Everything else". `total` counts what was decided too, `left` and `bytes` only what wasn't. */
+export type Month = { month: string; total: number; left: number; bytes: number; later: number; cover: number };
 export type Trip = { id: number; kind: "trip" | "event"; name: string; start: string; end: string; place: string | null; country: string | null; cover: number; count: number };
 export type FolderMatch = { source: number; dir: string; total: number; clear: number; bytes: number; keeper_source: number; keeper_dir: string; keeper_folders: number };
 export type FolderPair = { item: Member; keeper: Member | null; why: "copy" | "only" | "protected" | "kept" };
 export type Point = { lat: number; lon: number; n: number; id: number; city: string | null; box: [number, number, number, number] };
 /** What is staged: has another copy, exists nowhere else, or waits for a drive. */
-export type Staged = Record<"copies" | "last" | "waiting", Sum & { shots: number; ids: number[] }> & { need: number[]; left: number[] };
+export type Staged = Record<"copies" | "last" | "waiting", Sum & { shots: number; clips: number; ids: number[] }> & { need: number[]; left: number[] };
 export type Held = { id: number; path: string; why: string };
 export type Result = { restored?: number; deleted?: number; bytes?: number; held: Held[]; held_count: number; stopped: boolean };
 export type LogRow = { id: number; at: string; action: string; drive: string; path: string; size: number; detail: string };
@@ -205,8 +213,11 @@ export const api = {
   pulse: () => call<Pulse>("pulse"),
   state: () => call<State>("state"),
   grid: (pile: string, filter: Filter, sort: Sort) => call<Grid>("grid", { pile, filter, sort }),
+  /** The largest few of a pile, to show what is in it. */
+  peek: (pile: string, filter: Filter, limit: number) => call<Grid>("peek", { pile, filter, limit }),
   looksLike: (pile: string, filter: Filter) => call<Grid>("looks_like", { pile, filter }),
   facets: (pile: string, filter: Filter) => call<Facets>("facets", { pile, filter }),
+  months: (filter: Filter) => call<Month[]>("months", { filter }),
   item: (id: number) => call<Item>("item", { id }),
   groups: (similar: boolean, filter: Filter, sort: Sort, offset: number, limit: number) =>
     call<{ total: number; groups: Group[] }>("groups", { similar, filter, sort, offset, limit }),

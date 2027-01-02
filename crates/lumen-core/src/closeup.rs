@@ -267,6 +267,9 @@ fn who(c: &Connection, quick: &str, faces: &[Near]) -> Result<Vec<Option<(i64, b
 /// How many people there are to compare in a group, and how many of them have their eyes closed in
 /// each photo. None while that isn't known.
 pub fn closed_eyes(c: &Connection, rows: &[FileRow]) -> Result<Option<(usize, HashMap<i64, usize>)>> {
+    if rows.iter().any(|r| r.kind != "photo") {
+        return Ok(Some((0, HashMap::new())));
+    }
     let mut rows: Vec<&FileRow> = rows.iter().collect();
     rows.sort_by_key(|r| r.id);
     let Some((shots, lines)) = group(c, &rows)? else { return Ok(None) };

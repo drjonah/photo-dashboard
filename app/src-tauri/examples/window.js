@@ -45,6 +45,15 @@
     press("Escape");
     say(await until(() => !one(".viewer")), "Esc closes it");
 
+    one(".tile-open").click();
+    say(await until(() => one(".viewer.quiet"), 8000), "the controls get out of the way");
+    press("Escape");
+    say(await until(() => !one(".viewer") && !one(".shroud")), "nothing is left over the page");
+    one(".tile-pick").click();
+    say(await until(() => one(".picked")?.textContent.includes("1 selected")), "selecting a photo shows what can be done with it");
+    press("Escape");
+    say(await until(() => !one(".picked")), "Esc clears the selection");
+
     for (const [name, filter] of [["a video", "video"], ["a live photo", "live"]]) {
       let id;
       for (const i of g.ids) {
@@ -77,7 +86,7 @@
       await until(() => !one(".viewer"));
     }
 
-    for (const [page, what] of [["trips", ".card img, main img"], ["day", "main"], ["dup", "main img"], ["sim", "main img"], ["shot", ".tile img"], ["ideas", "main"], ["people", "main"], ["rest", ".tile img"], ["drives", ".drive"], ["phone", ".tile img"], ["log", "main"], ["settings", ".row"]]) {
+    for (const [page, what] of [["trips", ".cover img"], ["outings", "main"], ["albums", "main"], ["cleanup", ".pile img"], ["day", "main"], ["dup", "main img"], ["sim", "main img"], ["shot", ".tile img"], ["live", ".tile img"], ["ideas", "main"], ["people", "main"], ["rest", "main img"], ["drives", ".drive"], ["phone", ".tile img"], ["log", "main"], ["settings", ".row"]]) {
       await open(page);
       say(await until(() => (what.endsWith("img") ? painted(what) > 0 : one(what))), `${page} shows`, one("main h1, main header")?.textContent.slice(0, 60));
     }

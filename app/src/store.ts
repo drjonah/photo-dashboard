@@ -1,6 +1,7 @@
 // What the whole window shares: the current page, the library's state, and the last message.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, type Decision, type Filter, type Pulse, type Sort, type State } from "./api";
+import { takeOff } from "./flight";
 import { count, num } from "./format";
 
 function store<T>(value: T) {
@@ -143,7 +144,7 @@ export const go = (path: string) => {
 /** Filters stay as they were when coming back to a page. */
 export type View = { filter: Filter; sort: Sort };
 const views = store<Record<string, View>>({});
-export const defaultSort = (page: string): Sort => (["dup", "sim", "shot", "ideas", "rest"].includes(page) ? "big" : "new");
+export const defaultSort = (page: string): Sort => (["dup", "sim", "shot", "live", "ideas", "rest"].includes(page) ? "big" : "new");
 export function useView(page: string): [View, (v: Partial<View>) => void] {
   const view = useStore(views)[page] ?? { filter: {}, sort: defaultSort(page) };
   return [view, (v) => setView(page, v)];
@@ -179,17 +180,22 @@ export function useAsk<T>(ask: () => Promise<T>, deps: unknown[], hold = false):
  *  photo to the next, for comparing lookalikes. */
 export type Viewing = { ids: number[]; at: number; next?: boolean; same?: boolean };
 export const viewing = store<Viewing | null>(null);
-export const look = (ids: number[], at: number, next = false, same = false) => viewing.set({ ids, at, next, same });
+export function look(ids: number[], at: number, next = false, same = false) {
+  if (!viewing.get()) takeOff(ids[at]);
+  viewing.set({ ids, at, next, same });
+}
 /** The photo that was on screen when the viewer closed, so the page can show where it is. */
 export const lastSeen = store<number | null>(null);
 
 // ---- deciding ----
 
-const words = { delete: "staged", keep: "kept" };
+/** On the page for live photos, only their clips are decided on. */
+export const noun = () => (route.get().page === "live" ? "clip" : "photo");
+const words = { delete: "staged", keep: "kept", later: "put aside for later" };
 export const decide = (ids: number[], to: Decision) =>
   act(
     () => api.decide(ids, to),
-    (n) => (to ? `${count(n, "photo")} ${words[to]}` : `${count(n, "photo")} taken back`) + (n < ids.length && to === "delete" ? `, ${num(ids.length - n)} protected` : ""),
+    (n) => (to ? `${count(n, noun())} ${words[to]}` : `${count(n, noun())} taken back`) + (n < ids.length && to === "delete" ? `, ${num(ids.length - n)} protected` : ""),
     true,
   );
-export const favorite = (ids: number[], on: boolean) => act(() => api.fav(ids, on));
+export const favorite = async (ids: number[], on: boolean) => (noun() === "clip" ? undefined : act(() => api.fav(ids, on)));

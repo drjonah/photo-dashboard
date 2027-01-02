@@ -16,6 +16,7 @@ use crate::db::Db;
 use crate::drives;
 use crate::error::{Error, Result};
 use crate::events;
+use crate::films;
 use crate::import;
 use crate::indexer;
 use crate::library::{self, ITEM, ONE};
@@ -383,6 +384,7 @@ impl Engine {
     fn analyze(&self, ctl: &indexer::Ctl) -> Result<()> {
         indexer::run(&self.db, &self.thumbs, ctl)?;
         closeup::pass(&self.db, &self.thumbs, ctl)?;
+        films::pass(&self.db, ctl)?;
         people::pass(&self.db, &self.thumbs, ctl, &self.faces)?;
         meaning::pass(&self.db, &self.thumbs, ctl, &self.model)?;
         if self.model.ready() {
@@ -632,7 +634,7 @@ impl Engine {
             "favorites": favorites,
             "trips": trips,
             "people": people::count(&self.db)?,
-            "analysis_left": indexer::pending(&self.db)?.max(meaning::pending(&self.db, &self.model)?).max(people::pending(&self.db, &self.faces)?).max(closeup::pending(&self.db)?),
+            "analysis_left": indexer::pending(&self.db)?.max(films::pending(&self.db)?).max(meaning::pending(&self.db, &self.model)?).max(people::pending(&self.db, &self.faces)?).max(closeup::pending(&self.db)?),
             "sample": self.sample,
         }))
     }
@@ -752,8 +754,10 @@ impl Engine {
     /// A JPEG of a photo or video at most `px` wide or tall. None when its drive is unplugged and
     /// nothing was kept.
     pub fn thumb_path(&self, fid: i64, px: u32) -> Result<Option<PathBuf>> {
-        let (quick, kind): (Option<String>, String) = self.db.read(|c| {
-            Ok(c.prepare_cached("SELECT quick, kind FROM files WHERE id=?1")?.query_row([fid], |r| Ok((r.get(0)?, r.get(1)?)))?)
+        // The clip of a live photo is shown as its photo, which is sharper and made already.
+        let (fid, quick, kind): (i64, Option<String>, String) = self.db.read(|c| {
+            let sql = "SELECT id, quick, kind FROM files WHERE id=(SELECT COALESCE((SELECT p.id FROM files p WHERE p.id=f.parent AND f.kind='video'), f.id) FROM files f WHERE f.id=?1)";
+            Ok(c.prepare_cached(sql)?.query_row([fid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)
         })?;
         let key = quick.unwrap_or_default();
         if let Some(p) = self.thumbs.cached(&key, px) {

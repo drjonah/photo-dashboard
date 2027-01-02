@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, closePic, pic, type Filter, type FolderMatch, type Group, type Member } from "../api";
-import { FilterBar, SearchBox } from "../Filters";
-import { bytes, clock, count, folderName, num, short } from "../format";
-import { Page } from "../Page";
+import { FilterChips, FilterMenu, SearchBox, SortMenu } from "../Filters";
+import { bytes, clock, count, folderName, num, seconds, when } from "../format";
+import { Back, Page } from "../Page";
 import { act, decide, look, say, state, undo, useAsk, usePref, useStore, useView, viewing } from "../store";
+import { Done } from "./Cleanup";
 import { Empty, Icon, IconButton, Segments, useKeys } from "../ui";
 
 const STEP = 40;
@@ -38,7 +39,7 @@ export function Groups({ similar }: { similar: boolean }) {
       return Object.keys(view.filter).length ? (
         <Empty icon="search" title="Nothing matches"><button className="btn" onClick={() => setView({ filter: {} })}>Clear filters</button></Empty>
       ) : (
-        <Empty icon={similar ? "similar" : "copies"} title={similar ? "No similar photos left" : "No duplicates left"} />
+        <Done pile={page} title={similar ? "No similar photos left" : "No duplicates left"} />
       );
     }
     if (mode === "one") return <OneGroup key={got.groups[0]?.key} group={got.groups[0]} after={got.groups[1]} at={one} total={got.total} onAt={setOne} />;
@@ -50,18 +51,20 @@ export function Groups({ similar }: { similar: boolean }) {
   };
   return (
     <Page
-      title={similar ? "Similar" : "Duplicates"}
+      title={<><Back to="cleanup" />{similar ? "Similar" : "Duplicates"}</>}
       sub={folders ? "Folders that are already somewhere else" : got && pile && got.total > 0 && (similar ? count(got.total, "group") : `${count(pile.count, "extra copy", "extra copies")}, ${bytes(pile.bytes)}`)}
       actions={!similar && !folders && safe && safe.ids.length > 0 && (
         <button className="btn primary" title="One of each stays" onClick={() => decide(safe.ids, "delete")}>Stage all {num(safe.ids.length)}</button>
       )}
-      search={!folders && <SearchBox value={view.filter.q ?? ""} placeholder="Search here" onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} />}
+      search={!folders && <SearchBox value={view.filter.q ?? ""} placeholder="Search" onChange={(q) => setView({ filter: q ? { ...view.filter, q } : without(view.filter) })} />}
       tools={
-        <div className="tools">
+        <>
           <Segments value={mode} options={similar ? [["all", "All"], ["one", "One at a time"]] : [["all", "Photos"], ["one", "One at a time"], ["folders", "Folders"]]} onChange={setMode} />
-          {!folders && <FilterBar pile={page} view={view} onView={setView} />}
-        </div>
+          {!folders && <FilterMenu pile={page} view={view} onView={setView} />}
+          {!folders && <SortMenu sort={view.sort} onSort={(sort) => setView({ sort })} />}
+        </>
       }
+      chips={!folders && <FilterChips view={view} onView={setView} />}
     >
       {body()}
     </Page>
@@ -103,11 +106,11 @@ function Copies({ group, big }: { group: Group; big?: boolean }) {
   const extras = group.items.filter((i) => i.is_extra && !i.protected && i.decision !== "delete");
   return (
     <section className={`copies${big ? " big-group" : ""}`}>
-      <button className="copies-pic" style={box(keep, 1000)} onClick={() => look([keep.id], 0)} aria-label="Open"><img src={pic(keep.id, big ? 2048 : 480)} alt="" /></button>
+      <button data-photo={keep.id} className="copies-pic" style={box(keep, 1000)} onClick={() => look([keep.id], 0)} aria-label="Open"><img src={pic(keep.id, big ? 2048 : 480)} alt="" /></button>
       <div>
         <header>
           <b>{keep.name}</b>
-          <small>{[keep.taken && short(keep.taken), keep.city, `${bytes(keep.size)} each`].filter(Boolean).join(" · ")}</small>
+          <small>{[keep.taken && when(keep), keep.city, `${bytes(keep.size)} each`].filter(Boolean).join(" · ")}</small>
           <span className="grow" />
           <button className="btn" onClick={() => keepAll(group)}>Keep all<kbd hidden={!big}>K</kbd></button>
           <button className="btn del" disabled={!extras.length} onClick={() => act(() => api.markExtras([group.key]), (n) => `${count(n, "extra copy", "extra copies")} staged`, true)}>
@@ -133,6 +136,7 @@ function Copies({ group, big }: { group: Group; big?: boolean }) {
   );
 }
 
+const what = (g: Group) => (g.items[0]?.kind === "video" ? "video" : "photo");
 const mp = (i: Member) => (i.width && i.height ? (i.width * i.height) / 1e6 : 0);
 
 const shut = (i: Member) => (!i.closed ? "" : i.closed === 1 ? "Eyes closed" : `${i.closed} with eyes closed`);
@@ -158,13 +162,13 @@ function Alike({ group, big, close, onClose }: { group: Group; big?: boolean; cl
     const kept = i.id === keep.id;
     return (
       <figure key={i.id} className={`${kept ? "kept" : ""}${i.decision === "delete" ? " gone" : ""}`} style={fits && !rows ? { flex: `${shape(i)} 1 0`, maxWidth: shape(i) * 300 } : undefined}>
-        {rows ? rows.map((row, n) => <Face key={n} face={row[got!.of.indexOf(i.id)]} id={i.id} onOpen={() => look(ids, ids.indexOf(i.id), false, true)} />) : <button className="alike-pic" style={box(i, 2000)} onClick={() => look(ids, ids.indexOf(i.id), false, true)} aria-label="Compare up close"><img src={pic(i.id, big ? 2048 : 480)} alt="" /></button>}
+        {rows ? rows.map((row, n) => <Face key={n} face={row[got!.of.indexOf(i.id)]} id={i.id} onOpen={() => look(ids, ids.indexOf(i.id), false, true)} />) : <button data-photo={i.id} className="alike-pic" style={box(i, 2000)} onClick={() => look(ids, ids.indexOf(i.id), false, true)} aria-label="Compare up close"><img src={pic(i.id, big ? 2048 : 480)} alt="" /></button>}
         <figcaption>
           <button className="radio" disabled={kept} aria-label={kept ? "Keeping this one" : "Keep this one"} title={kept ? "Keeping this one" : "Keep this one"} onClick={() => act(() => api.keeper(i.id, true))}><Icon name="check" size={12} /></button>
           <span>
-            <b>{kept ? "Keep" : i.decision === "delete" ? "Staged" : i.decision === "keep" ? "Kept too" : clock(i.taken)}</b>
+            <b>{kept ? "Keep" : i.decision === "delete" ? "Staged" : i.decision === "keep" ? "Kept too" : i.dated ? when(i) : clock(i.taken)}</b>
             <small>
-              <em className={mp(i) === most && items.some((o) => mp(o) < most) ? "best" : ""}>{i.width ? `${i.width} × ${i.height}` : ""}</em> {bytes(i.size)}{i.edited ? " · Edited" : ""}{i.fav ? " · Favorite" : ""}
+              <em className={mp(i) === most && items.some((o) => mp(o) < most) ? "best" : ""}>{i.width ? `${i.width} × ${i.height}` : ""}</em> {bytes(i.size)}{i.kind === "video" && i.duration ? ` · ${seconds(i.duration)}` : ""}{i.edited ? " · Edited" : ""}{i.fav ? " · Favorite" : ""}
             </small>
             {(i.reason || shut(i)) && <small>{shut(i) && <em className="shut">{shut(i)}</em>}{i.reason && shut(i) && " · "}{i.reason}</small>}
           </span>
@@ -176,8 +180,8 @@ function Alike({ group, big, close, onClose }: { group: Group; big?: boolean; cl
   return (
     <section className={`alike-group${big ? " big-group" : ""}`}>
       <header>
-        <b>{[keep.taken && short(keep.taken), keep.city].filter(Boolean).join(", ") || "No date"}</b>
-        <small>{count(items.length, "photo")}</small>
+        <b>{[keep.taken && when(keep), keep.city].filter(Boolean).join(", ") || "No date"}</b>
+        <small>{count(items.length, what(group))}</small>
         <span className="grow" />
         {wanted && got && !got.rows.length && <small>{got.unread ? "Plug in the drive to see faces" : "No faces found"}</small>}
         {group.faces !== 0 && <button className={`btn${close ? " on" : ""}`} aria-pressed={close} onClick={() => onClose(!close)}><Icon name="person" size={15} />Compare faces<kbd hidden={!big}>C</kbd></button>}
@@ -200,7 +204,7 @@ function Face({ face, id, onOpen }: { face: { n: number; closed: boolean } | nul
   );
 }
 
-const markOthers = (g: Group) => act(() => api.markSimilar(g.key), (n) => (n ? `${count(n, "photo")} staged` : "The others don't look enough like the kept one. Choose them yourself."), true);
+const markOthers = (g: Group) => act(() => api.markSimilar(g.key), (n) => (n ? `${count(n, what(g))} staged` : "The others don't look enough like the kept one. Choose them yourself."), true);
 
 function OneGroup({ group, after, at, total, onAt }: { group?: Group; after?: Group; at: number; total: number; onAt: (n: number) => void }) {
   const [close, setClose] = usePref("faces", false);

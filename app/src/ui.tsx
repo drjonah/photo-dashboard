@@ -16,6 +16,7 @@ const paths = {
   screen: "M6 2.8h8v14.4H6zM9 15h2",
   idea: "M7.5 14.3h5M8.3 17h3.4M7.6 14.3c0-1.9-2.4-2.8-2.4-6a4.8 4.8 0 0 1 9.6 0c0 3.2-2.4 4.1-2.4 6",
   rest: "M3.5 3.5h5v5h-5zM11.5 3.5h5v5h-5zM3.5 11.5h5v5h-5zM11.5 11.5h5v5h-5z",
+  later: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6v4.2l2.8 1.7",
   trash: "M4 5.5h12M8 5.3V3.5h4v1.8M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5",
   drive: "M3 11h14v5H3zM3 11l2.3-6.5h9.4L17 11M13.7 13.5h.1",
   gear: "M8.8 4.7L8.9 2.8L11.1 2.8L11.2 4.7L12.9 5.4L14.3 4.1L15.9 5.7L14.6 7.1L15.3 8.8L17.2 8.9L17.2 11.1L15.3 11.2L14.6 12.9L15.9 14.3L14.3 15.9L12.9 14.6L11.2 15.3L11.1 17.2L8.9 17.2L8.8 15.3L7.1 14.6L5.7 15.9L4.1 14.3L5.4 12.9L4.7 11.2L2.8 11.1L2.8 8.9L4.7 8.8L5.4 7.1L4.1 5.7L5.7 4.1L7.1 5.4zM10 12.3a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z",
@@ -24,7 +25,9 @@ const paths = {
   back: "M12.5 4.5L7 10l5.5 5.5",
   next: "M7.5 4.5L13 10l-5.5 5.5",
   down: "M5.5 8l4.5 4.5L14.5 8",
-  sort: "M4 6h12M4 10h8M4 14h4",
+  filter: "M3.5 6h13M6 10h8M8.5 14h3",
+  broom: "M11.5 9L16.5 3.5M8 8.2l4 3.6M8 8.2L3.5 11.5c1.2 2.6 3 4.3 5.7 5.3L12 11.8M6.3 14l1.6-1.5",
+  sort: "M7 4.5v11M4.2 12.7L7 15.5l2.8-2.8M13 15.5v-11M10.2 7.3L13 4.5l2.8 2.8",
   check: "M4.5 10.5l3.7 3.7 7.3-8",
   info: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 9v4.5M10 6.4v.1",
   undo: "M7.5 4L4 7.5 7.5 11M4 7.5h7.5a4.2 4.2 0 0 1 0 8.5H8",
@@ -61,15 +64,25 @@ export function IconButton({ icon, label, onClick, on, fill, disabled }: { icon:
   );
 }
 
+/** The logo: an aperture, open. */
+export const Mark = ({ size }: { size: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="10.1" fill="none" stroke="var(--accent)" strokeWidth="1.8" />
+    <circle cx="12" cy="12" r="4.6" fill="var(--accent)" />
+  </svg>
+);
+
 // ---- menus ----
 
-/** A button that opens a small panel under itself. Closes on Escape or a click elsewhere. */
-export function Menu({ label, children, className = "chip", on, align = "left", title }: {
+/** A button that opens a small panel next to itself. Closes on Escape or a click elsewhere. */
+export function Menu({ label, children, className = "chip", on, align = "left", up, title }: {
   label: ReactNode;
   children: (close: () => void) => ReactNode;
   className?: string;
   on?: boolean;
   align?: "left" | "right";
+  /** Open above the button, for ones at the bottom of the window. */
+  up?: boolean;
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -95,7 +108,7 @@ export function Menu({ label, children, className = "chip", on, align = "left", 
       <button className={`${className}${on ? " on" : ""}${open ? " open" : ""}`} onClick={() => setOpen(!open)} aria-expanded={open} title={title} aria-label={title}>
         {label}
       </button>
-      {open && <div className={`menu ${align}`}>{children(() => setOpen(false))}</div>}
+      {open && <div className={`menu ${align}${up ? " up" : ""}`}>{children(() => setOpen(false))}</div>}
     </div>
   );
 }

@@ -32,6 +32,17 @@ pub fn video_frame(path: &Path, max_px: u32) -> Option<RgbImage> {
     ffmpeg_frame(path, max_px)
 }
 
+/// Exactly the frames at these seconds. None unless every one of them could be read.
+pub fn video_frames(path: &Path, max_px: u32, at: &[f64]) -> Option<Vec<RgbImage>> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(all) = objc2::rc::autoreleasepool(|_| mac::frames(path, max_px, at)) {
+            return Some(all);
+        }
+    }
+    at.iter().map(|s| ffmpeg_at(path, max_px, &s.to_string())).collect()
+}
+
 /// Width and height as shown, after rotation. Reads only the file header.
 pub fn shown_size(path: &Path) -> Option<(i64, i64)> {
     #[cfg(target_os = "macos")]
@@ -52,21 +63,20 @@ fn decode_image_crate(path: &Path, max_px: u32) -> Option<RgbImage> {
 
 /// For video formats the system can't open. Uses ffmpeg only if it is installed.
 fn ffmpeg_frame(path: &Path, max_px: u32) -> Option<RgbImage> {
-    for at in ["0.5", "0"] {
-        let out = std::process::Command::new(crate::media::ffmpeg_bin())
-            .args(["-v", "error", "-ss", at, "-i"])
-            .arg(path)
-            .args(["-frames:v", "1", "-vf"])
-            .arg(format!("scale='min({max_px},iw)':'min({max_px},ih)':force_original_aspect_ratio=decrease"))
-            .args(["-f", "image2pipe", "-c:v", "png", "-"])
-            .output()
-            .ok()?;
-        if let Ok(img) = image::load_from_memory(&out.stdout) {
-            let rgb = img.to_rgb8();
-            return Some(RgbImage { width: rgb.width(), height: rgb.height(), pixels: rgb.into_raw() });
-        }
-    }
-    None
+    ["0.5", "0"].iter().find_map(|at| ffmpeg_at(path, max_px, at))
+}
+
+fn ffmpeg_at(path: &Path, max_px: u32, at: &str) -> Option<RgbImage> {
+    let out = std::process::Command::new(crate::media::ffmpeg_bin())
+        .args(["-v", "error", "-ss", at, "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-vf"])
+        .arg(format!("scale='min({max_px},iw)':'min({max_px},ih)':force_original_aspect_ratio=decrease"))
+        .args(["-f", "image2pipe", "-c:v", "png", "-"])
+        .output()
+        .ok()?;
+    let rgb = image::load_from_memory(&out.stdout).ok()?.to_rgb8();
+    Some(RgbImage { width: rgb.width(), height: rgb.height(), pixels: rgb.into_raw() })
 }
 
 /// Write to a temporary name first, so a half-written picture is never shown or kept.
@@ -92,6 +102,7 @@ pub fn write_jpeg(path: &Path, img: &RgbImage, quality: u8) -> std::io::Result<(
 #[cfg(target_os = "macos")]
 pub mod mac {
     use super::RgbImage;
+    use objc2::rc::Retained;
     use objc2::AllocAnyThread;
     use objc2_av_foundation::{AVAssetImageGenerator, AVURLAsset};
     use objc2_core_foundation::{
@@ -139,22 +150,38 @@ pub mod mac {
         Some(if turned { (h, w) } else { (w, h) })
     }
 
-    pub fn frame(path: &Path, max_px: u32) -> Option<CFRetained<CGImage>> {
+    unsafe fn reader(path: &Path, max_px: u32) -> Option<Retained<AVAssetImageGenerator>> {
         let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+        let asset = AVURLAsset::initWithURL_options(AVURLAsset::alloc(), &url, None);
+        let gen = AVAssetImageGenerator::initWithAsset(AVAssetImageGenerator::alloc(), &asset);
+        gen.setAppliesPreferredTrackTransform(true);
+        gen.setMaximumSize(CGSize::new(max_px as f64, max_px as f64));
+        Some(gen)
+    }
+
+    unsafe fn read(gen: &AVAssetImageGenerator, at: f64) -> Option<CFRetained<CGImage>> {
+        #[allow(deprecated)] // the replacement is callback based; this already runs off the main thread
+        let got = gen.copyCGImageAtTime_actualTime_error(CMTime::with_seconds(at, 600), std::ptr::null_mut());
+        got.ok().map(Into::into)
+    }
+
+    pub fn frame(path: &Path, max_px: u32) -> Option<CFRetained<CGImage>> {
         unsafe {
-            let asset = AVURLAsset::initWithURL_options(AVURLAsset::alloc(), &url, None);
-            let gen = AVAssetImageGenerator::initWithAsset(AVAssetImageGenerator::alloc(), &asset);
-            gen.setAppliesPreferredTrackTransform(true);
-            gen.setMaximumSize(CGSize::new(max_px as f64, max_px as f64));
-            for at in [0.5, 0.0] {
-                #[allow(deprecated)] // the replacement is callback based; this already runs off the main thread
-                let got = gen.copyCGImageAtTime_actualTime_error(CMTime::with_seconds(at, 600), std::ptr::null_mut());
-                if let Ok(img) = got {
-                    return Some(img.into());
-                }
-            }
+            let gen = reader(path, max_px)?;
+            [0.5, 0.0].iter().find_map(|at| read(&gen, *at))
         }
-        None
+    }
+
+    pub fn frames(path: &Path, max_px: u32, at: &[f64]) -> Option<Vec<RgbImage>> {
+        unsafe {
+            let gen = reader(path, max_px)?;
+            // Otherwise it takes the nearest frame that is quick to read, which is another one in
+            // another copy of the same video.
+            let exact = CMTime::with_seconds(0.0, 600);
+            gen.setRequestedTimeToleranceBefore(exact);
+            gen.setRequestedTimeToleranceAfter(exact);
+            at.iter().map(|s| to_rgb(&*read(&gen, *s)?)).collect()
+        }
     }
 
     pub fn to_rgb(image: &CGImage) -> Option<RgbImage> {
