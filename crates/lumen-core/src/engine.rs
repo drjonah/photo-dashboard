@@ -21,6 +21,7 @@ use crate::library::{self, ITEM, ONE};
 use crate::meaning::{self, Finder};
 use crate::model::Model;
 use crate::mover::{self, Work};
+use crate::phone;
 use crate::taste;
 use crate::scanner::{self, ScanCtl, ScanStatus};
 use crate::settings::Settings;
@@ -59,6 +60,7 @@ pub struct Engine {
     index_again: Arc<Mutex<bool>>,
     connected: Arc<Mutex<BTreeSet<i64>>>,
     sample: bool,
+    pub(crate) phone: Arc<phone::Desk>,
 }
 
 impl Engine {
@@ -80,6 +82,7 @@ impl Engine {
     pub fn open_with(home: impl AsRef<Path>, sample: bool) -> Result<Self> {
         let db = Arc::new(Db::open(home)?);
         db.with(|c| Ok(c.execute("UPDATE sources SET scan_state='paused' WHERE scan_state='scanning'", [])?))?;
+        let _ = std::fs::remove_dir_all(db.home.join(phone::OPENED));
         mover::recover(&db)?;
         albums::sync(&db)?;
         events::recompute(&db, false)?;
@@ -96,6 +99,7 @@ impl Engine {
             index_again: Default::default(),
             connected: Default::default(),
             sample,
+            phone: Default::default(),
         };
         *e.connected.lock() = e.plugged_in()?;
         if e.db.setting("meaning")?.as_deref() == Some("1") {
@@ -105,7 +109,7 @@ impl Engine {
         Ok(e)
     }
 
-    fn sources(&self) -> Result<Vec<Value>> {
+    pub(crate) fn sources(&self) -> Result<Vec<Value>> {
         self.db.read(|c| {
             let mut stmt = c.prepare_cached("SELECT * FROM sources ORDER BY position, id")?;
             let rows = stmt.query_map([], crate::db::json_row)?;
@@ -113,14 +117,14 @@ impl Engine {
         })
     }
 
-    fn source(&self, sid: i64) -> Result<Value> {
+    pub(crate) fn source(&self, sid: i64) -> Result<Value> {
         self.sources()?
             .into_iter()
             .find(|s| s["id"].as_i64() == Some(sid))
             .ok_or_else(|| Error::msg("That drive isn't in the list any more."))
     }
 
-    fn root(s: &Value) -> Option<PathBuf> {
+    pub(crate) fn root(s: &Value) -> Option<PathBuf> {
         drives::root(s["volume"].as_str()?, s["rel"].as_str()?, false)
     }
 
@@ -131,7 +135,7 @@ impl Engine {
     // ---- one thing at a time ----
 
     /// Run something that changes files or drives while nothing else does.
-    fn alone<T>(&self, f: impl FnOnce(&Work) -> Result<T>) -> Result<T> {
+    pub(crate) fn alone<T>(&self, f: impl FnOnce(&Work) -> Result<T>) -> Result<T> {
         struct Done<'a>(&'a Engine);
         impl Drop for Done<'_> {
             fn drop(&mut self) {
@@ -178,6 +182,11 @@ impl Engine {
         if let Some(w) = &self.busy.lock().job {
             w.stop.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// A drive is being read, or waits to be.
+    pub fn scanning(&self) -> bool {
+        self.busy.lock().worker
     }
 
     // ---- drives ----
@@ -558,6 +567,7 @@ impl Engine {
             "queue": b.queue,
             "job": b.job.as_ref().map(|w| w.progress.lock().clone()),
             "index": self.index.status(),
+            "phone": self.phone.status(),
             "meaning": self.model.status(),
         }))
     }

@@ -19,6 +19,8 @@ Drives has storage for each drive, folder rules, and Activity. The order of the 
 
 Settings says what each choice changes, and takes effect at once. What the engine needs to know is in [`settings.rs`](../crates/lumen-core/src/settings.rs). What only the window needs is a `Pref` in [`store.ts`](../app/src/store.ts). The rules that keep photos safe are not settings.
 
+A plugged-in iPhone appears under Drives while it is connected. Its photos use the same grid and viewer, but they can't be marked, since a phone has no To Delete folder: they are copied, and deleted once a copy was checked. A green check there means that the photo is on a drive.
+
 ## Color
 
 The values are at the top of [`styles.css`](../app/src/styles.css). Amber means selected or active. Red means deletion and nothing else. Green means kept.

@@ -31,7 +31,7 @@ The library shows one of each photo, however many copies there are. Unplugged dr
 
 ## What keeps photos safe
 
-All changes to files are in [`mover.rs`](crates/lumen-core/src/mover.rs).
+All changes to files on drives are in [`mover.rs`](crates/lumen-core/src/mover.rs).
 
 - Two files are duplicates only when their whole contents match (SHA-256). Similar photos are never treated as copies.
 - Before a duplicate moves, it and the copy being kept are both read in full again. Before it is deleted for good, the surviving copy is read once more. A copy on an unplugged drive doesn't count.
@@ -39,6 +39,16 @@ All changes to files are in [`mover.rs`](crates/lumen-core/src/mover.rs).
 - Protected folders can't be marked. Nothing is ever overwritten.
 - A move is written down before it happens, so a crash or a pulled cable can't lose track of a file.
 - Every move, restore and deletion is listed under Activity.
+
+## iPhone
+
+A plugged-in iPhone shows up under Drives: look through it, copy photos to a drive or folder, and delete the ones that have a copy. It goes over the cable, without iCloud.
+
+- Deleting over the cable is permanent, so a photo goes only when every part of it has a copy that was just read in full and matched. This includes the clip of a live photo.
+- With iCloud Photos on, the iPhone refuses to be cleared over the cable.
+- It needs a Mac.
+
+**This was never tried on a real iPhone.** The sample library has a pretend one. To look for a real one, start the app with `LUMEN_PHONE=1`.
 
 ## Finding photos
 
@@ -67,6 +77,7 @@ The map is drawn on this computer. Its optional street view loads tiles from ope
 | | |
 | --- | --- |
 | `crates/lumen-core` | The engine: scanning, comparing, searching, moving |
+| `crates/lumen-phone` | Talks to an iPhone: listing, copying, deleting |
 | `app/src-tauri` | The window, and the commands the interface can call |
 | `app/src` | The interface (React) |
 | `photocleanup/` | The Python app Lumen replaces, kept for comparison |
@@ -76,7 +87,7 @@ The first time it opens, Lumen brings over the index of the Python app if there 
 ## Tests
 
 ```
-cargo test -p lumen-core
+cargo test -p lumen-core -p lumen-phone
 npm --prefix app test
 npm --prefix app run lint
 python3 -m unittest discover -s tests

@@ -1,0 +1,27 @@
+[package]
+name = "lumen-phone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reads, copies and clears photos on an iPhone connected by cable"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+chrono = { workspace = true }
+libc = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-foundation = "0.3"
+objc2-image-capture-core = "0.3"
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -5,10 +5,11 @@ import { AlbumPage, Albums, OnThisDay, TripPage, Trips } from "./pages/Cards";
 import { Drives } from "./pages/Drives";
 import { Groups } from "./pages/Groups";
 import { Log } from "./pages/Log";
+import { Phone } from "./pages/Phone";
 import { Photos } from "./pages/Photos";
 import { Settings } from "./pages/Settings";
 import { Trash } from "./pages/Trash";
-import { broken, go, refresh, route, state, undo, useStore, viewing, type Route } from "./store";
+import { broken, go, pulse, refresh, route, state, undo, useStore, viewing, type Route } from "./store";
 import { Empty, Icon, useKeys, type IconName } from "./ui";
 import { Viewer } from "./Viewer";
 
@@ -63,6 +64,7 @@ function Current({ r }: { r: Route }) {
     case "ideas": return <Photos key="ideas" page="ideas" pile="ideas" one title="Suggested" empty={<Empty icon="idea" title="Nothing to suggest">Lumen suggests photos that look weak or only practical, and learns from what you delete.</Empty>} />;
     case "rest": return <Photos key="rest" page="rest" pile="rest" one title="Everything else" empty={<Empty icon="rest" title="Nothing left to go through" />} />;
     case "trash": return <Trash />;
+    case "phone": return <Phone />;
     case "drives": return <Drives />;
     case "log": return <Log />;
     case "settings": return <Settings />;
@@ -81,6 +83,7 @@ const Mark = ({ size }: { size: number }) => (
 
 function Sidebar({ at }: { at: Route }) {
   const s = useStore(state)!;
+  const phone = useStore(pulse)?.phone;
   const link = (page: string, icon: IconName, name: string, n?: number) => (
     <button className={at.page === page || (page === "drives" && at.page === "log") ? "on" : ""} aria-current={at.page === page ? "page" : undefined} onClick={() => go(page)}>
       <Icon name={icon} /><span>{name}</span>{n ? <small>{num(n)}</small> : null}
@@ -105,6 +108,7 @@ function Sidebar({ at }: { at: Route }) {
         {link("trash", "trash", "To Delete", s.piles.marked.count + s.trash.count)}
         <h2 />
         {link("drives", "drive", "Drives")}
+        {phone && link("phone", "phone", phone.name, phone.count ?? undefined)}
       </div>
       <div className="links foot">{link("settings", "gear", "Settings")}</div>
     </nav>

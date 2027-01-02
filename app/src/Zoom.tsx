@@ -106,7 +106,7 @@ export function ZoomPhoto({ id, ratio, color, view, onView, fill }: { id: number
         {!none && [2048, 4096].filter((p) => p <= Math.max(px, loaded)).map((p) => (
           <img key={`${p}-${id}`} src={pic(id, p as 2048)} alt="" draggable={false} style={{ opacity: loaded >= p ? 1 : 0 }} onLoad={() => setLoaded((l) => Math.max(l, p))} />
         ))}
-        {none && <p>This photo can't be shown until its drive is plugged in.</p>}
+        {none && <p>{id < 0 ? "The iPhone didn't send this photo." : "This photo can't be shown until its drive is plugged in."}</p>}
       </div>
     </div>
   );
