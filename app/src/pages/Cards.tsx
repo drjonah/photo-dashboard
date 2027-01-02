@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { api, pic, type Trip } from "../api";
-import { iso, monthDay, num, range } from "../format";
+import { count, iso, monthDay, num, range } from "../format";
 import { Page } from "../Page";
 import { act, go, state, useAsk, usePref, useStore } from "../store";
 import { Confirm, Editable, Empty, Icon, IconButton, Segments } from "../ui";
@@ -14,28 +14,25 @@ export function Trips() {
   if (!trips) return <Page title="Trips"><div className="fill" /></Page>;
   const list = trips.filter((t) => t.kind === kind);
   const n = (k: string) => num(trips.filter((t) => t.kind === k).length);
-  const years = [...new Set(list.map((t) => t.start.slice(0, 4)))];
   return (
     <Page title="Trips" tools={trips.length > 0 && <div className="tools"><Segments value={kind} options={[["trip", <>Trips <small>{n("trip")}</small></>], ["event", <>Days out <small>{n("event")}</small></>]]} onChange={setKind} /></div>}>
       {!list.length ? <Empty icon="trip" title={kind === "trip" ? "No trips found yet" : "No days out found yet"}>They come from when and where photos were taken.</Empty> : (
         <div className="list">
-          {years.map((y) => (
-            <section key={y}>
-              <h2 className="year">{y}</h2>
-              <div className="cards">{list.filter((t) => t.start.startsWith(y)).map((t) => <TripCard key={t.id} t={t} />)}</div>
-            </section>
-          ))}
+          <div className="cards">{list.map((t) => <TripCard key={t.id} t={t} />)}</div>
         </div>
       )}
     </Page>
   );
 }
 
+/** Where it was. The dates are always shown next to it, so they only stand in for a missing place. */
+const where = (t: Trip) => t.place ?? t.name;
+
 function TripCard({ t }: { t: Trip }) {
   return (
     <button className="cover" onClick={() => go(`trips/${t.id}`)}>
-      <img src={pic(t.cover)} alt="" />
-      <span><b>{t.name}</b><small>{range(t.start, t.end)} · {num(t.count)}</small></span>
+      <img src={pic(t.cover, 2048)} alt="" />
+      <span><b>{where(t)}</b><small>{range(t.start, t.end)} · {count(t.count, "photo")}</small></span>
     </button>
   );
 }
@@ -46,8 +43,8 @@ export function TripPage({ id }: { id: number }) {
     <Photos
       page={`trips/${id}`}
       base={{ event: id }}
-      title={<><Back to="trips" />{t?.name ?? "Trip"}</>}
-      sub={t && `${range(t.start, t.end)}, ${num(t.count)} photos`}
+      title={<><Back to="trips" />{t ? where(t) : "Trip"}</>}
+      sub={t && `${range(t.start, t.end)}, ${count(t.count, "photo")}`}
       empty={<Empty icon="trip" title="This trip is gone"><button className="btn" onClick={() => go("trips")}>See all trips</button></Empty>}
     />
   );

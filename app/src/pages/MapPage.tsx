@@ -35,7 +35,7 @@ function unrollRing(ring: number[][]): number[][] {
 }
 
 /** Land and borders that come with the app, so the map works without asking anyone. */
-async function offline(): Promise<StyleSpecification> {
+async function drawWorld(): Promise<StyleSpecification> {
   const world = (await (await fetch(worldUrl)).json()) as Topology<{ countries: GeometryCollection; land: GeometryCollection }>;
   const land = feature(world, world.objects.land) as GeoJSON.FeatureCollection<GeoJSON.MultiPolygon | GeoJSON.Polygon>;
   for (const { geometry: g } of land.features) {
@@ -60,6 +60,30 @@ async function offline(): Promise<StyleSpecification> {
   };
 }
 
+let world: Promise<StyleSpecification> | null = null;
+/** The world is drawn from its outlines once, ahead of time. */
+export const prepare = () => (world ??= drawWorld().catch((e) => ((world = null), Promise.reject(e))));
+
+/** Photos near each other share a pin. The engine groups them on a grid, so two groups on either
+ *  side of a line can still be too close to tell apart, and the larger one takes the other in. */
+export function spread(points: Point[], zoom: number): Point[] {
+  const px = (512 * 2 ** zoom) / 360;
+  const out: Point[] = [];
+  for (const p of [...points].sort((a, b) => b.n - a.n)) {
+    const near = out.find((o) => {
+      const dx = Math.abs(((p.lon - o.lon + 540) % 360) - 180) * px;
+      const dy = (Math.abs(p.lat - o.lat) * px) / Math.cos((o.lat * Math.PI) / 180);
+      return Math.hypot(dx, dy) < 56;
+    });
+    if (!near) out.push({ ...p });
+    else {
+      near.n += p.n;
+      near.box = [Math.min(near.box[0], p.box[0]), Math.min(near.box[1], p.box[1]), Math.max(near.box[2], p.box[2]), Math.max(near.box[3], p.box[3])];
+    }
+  }
+  return out;
+}
+
 export function MapPage() {
   const [view, onView] = useView("map");
   const [streets, setStreets] = usePref("streets", false);
@@ -76,7 +100,7 @@ export function MapPage() {
     (async () => {
       let style: StyleSpecification | string;
       try {
-        style = streets ? STREETS : await offline();
+        style = streets ? STREETS : await prepare();
       } catch (e) {
         return say(String(e), "bad");
       }
@@ -132,7 +156,7 @@ export function MapPage() {
       const g = await api.grid("library", { ...filter, box: [p.box[0] - pad, p.box[1] - pad, p.box[2] + pad, p.box[3] + pad] }, "new");
       if (g.ids.length) look(g.ids, 0);
     };
-    const markers = points.map((p) => {
+    const markers = spread(points, m.getZoom()).map((p) => {
       const el = document.createElement("button");
       el.className = `pin${p.n > 1 ? " many" : ""}`;
       el.title = p.city ?? "";

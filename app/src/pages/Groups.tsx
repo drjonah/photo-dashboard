@@ -94,10 +94,8 @@ function Scroll({ id, onEnd, more, children }: { id: string; onEnd: () => void; 
   );
 }
 
-const box = (i: Member, px: number) => {
-  const r = i.width && i.height ? i.width / i.height : 4 / 3;
-  return { aspectRatio: `${r}`, background: i.placeholder ?? undefined, maxHeight: px };
-};
+const shape = (i: Member) => (i.width && i.height ? i.width / i.height : 4 / 3);
+const box = (i: Member, px: number) => ({ aspectRatio: `${shape(i)}`, background: i.placeholder ?? undefined, maxHeight: px });
 const driveName = (drives: { id: number; name: string }[] | undefined, id: number) => drives?.find((d) => d.id === id)?.name ?? "";
 
 const keepAll = (g: Group) => act(() => api.keepAll(g.key), () => "All of them kept", true);
@@ -150,11 +148,13 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
   const most = Math.max(...items.map(mp));
   const ids = items.map((i) => i.id);
   const others = items.filter((i) => i.id !== keep.id && !i.protected && i.decision !== "delete").length;
+  // A few are shown whole, side by side. More than that scroll sideways.
+  const fits = !big && items.length <= 5;
   const tile = (i: Member) => {
     const kept = i.id === keep.id;
     return (
-      <figure key={i.id} className={`${kept ? "kept" : ""}${i.decision === "delete" ? " gone" : ""}`}>
-        <button className="alike-pic" style={box(i, big ? 2000 : 230)} onClick={() => look(ids, ids.indexOf(i.id), false, true)} aria-label="Compare up close"><img src={pic(i.id, big ? 2048 : 480)} alt="" /></button>
+      <figure key={i.id} className={`${kept ? "kept" : ""}${i.decision === "delete" ? " gone" : ""}`} style={fits ? { flex: `${shape(i)} 1 0`, maxWidth: shape(i) * 300 } : undefined}>
+        <button className="alike-pic" style={box(i, 2000)} onClick={() => look(ids, ids.indexOf(i.id), false, true)} aria-label="Compare up close"><img src={pic(i.id, big ? 2048 : 480)} alt="" /></button>
         <figcaption>
           <button className="radio" disabled={kept} aria-label={kept ? "Keeping this one" : "Keep this one"} title={kept ? "Keeping this one" : "Keep this one"} onClick={() => act(() => api.keeper(i.id, true))}><Icon name="check" size={12} /></button>
           <span>
@@ -177,7 +177,7 @@ function Alike({ group, big }: { group: Group; big?: boolean }) {
         <button className="btn" onClick={() => keepAll(group)}>Keep all<kbd hidden={!big}>K</kbd></button>
         <button className="btn del" disabled={!others} onClick={() => markOthers(group)}><Icon name="trash" size={15} />Keep one, delete {others}<kbd hidden={!big}>D</kbd></button>
       </header>
-      <div className="alike-row">{items.map(tile)}</div>
+      <div className={`alike-row${fits ? " fits" : ""}`}>{items.map(tile)}</div>
     </section>
   );
 }

@@ -34,7 +34,10 @@ CREATE INDEX IF NOT EXISTS f_full ON files(full);
 CREATE INDEX IF NOT EXISTS f_quick ON files(quick);
 CREATE INDEX IF NOT EXISTS f_parent ON files(parent);
 CREATE INDEX IF NOT EXISTS f_dir ON files(source, dir);
-CREATE INDEX IF NOT EXISTS f_pile ON files(state, decision, is_extra, shot);
+DROP INDEX IF EXISTS f_pile;
+-- Only what is in the library. With state as a first column instead, SQLite took this for as good
+-- a way to find one photo's copies as f_full, and read everything.
+CREATE INDEX IF NOT EXISTS f_open ON files(decision, is_extra, shot) WHERE state='ok' AND parent IS NULL;
 CREATE TABLE IF NOT EXISTS rules(
   source INTEGER NOT NULL, dir TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY(source, dir));
 CREATE TABLE IF NOT EXISTS keepers(full TEXT PRIMARY KEY, file INTEGER NOT NULL);
@@ -55,8 +58,6 @@ CREATE TABLE IF NOT EXISTS vision(
   ocr TEXT NOT NULL DEFAULT '', at TEXT);
 CREATE TABLE IF NOT EXISTS places(
   file INTEGER PRIMARY KEY, city TEXT, region TEXT, country TEXT, cc TEXT);
-CREATE TABLE IF NOT EXISTS clip(
-  file INTEGER PRIMARY KEY, quick TEXT, dim INTEGER NOT NULL, embedding BLOB NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS smart_fts USING fts5(
   name, camera, taken, place, labels, ocr, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS favorites(

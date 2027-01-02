@@ -465,12 +465,22 @@ fn a_trip_survives_screenshots_and_keeps_its_id() {
     }
     let db = &fx.engine.db;
     events::recompute(db, true).unwrap();
-    let trips = events::listing(db, Some("trip")).unwrap();
-    assert_eq!(trips.len(), 1, "{trips:?}");
-    assert_eq!((trips[0]["place"].as_str(), trips[0]["count"].as_i64()), (Some("Sydney"), Some(8)));
+    let trips = || events::listing(db).unwrap().into_iter().filter(|t| t["kind"] == "trip").collect::<Vec<_>>();
+    let before = trips();
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!((before[0]["place"].as_str(), before[0]["count"].as_i64()), (Some("Sydney"), Some(8)));
     fx.set(id(0), "taken='2023-06-01T12:00:00'");
     events::recompute(db, false).unwrap();
-    assert_eq!(events::listing(db, Some("trip")).unwrap()[0]["id"], trips[0]["id"]);
+    assert_eq!(trips()[0]["id"], before[0]["id"]);
+
+    // A picture of a ticket is a poor cover, and a favorite is the best one.
+    for i in 12..15 {
+        fx.set(id(i), "ocr='BOARDING PASS SAN DIEGO TO SYDNEY GATE B12'");
+    }
+    let cover = trips()[0]["cover"].as_i64().unwrap();
+    assert!((12..15).all(|i| id(i) != cover), "{cover}");
+    fx.set(id(16), "fav=1");
+    assert_eq!(trips()[0]["cover"], id(16));
 }
 
 #[test]

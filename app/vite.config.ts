@@ -1,41 +1,12 @@
-import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-// @ts-expect-error type error without @types/node package
-import process from "node:process";
-const host = process.env.TAURI_DEV_HOST;
+import { defineConfig } from "vite";
 
-// https://vite.dev/config/
-export default defineConfig(() => ({
+export default defineConfig({
   base: "./",
-  plugins: [
-    react(),
-    {
-      name: "strip-crossorigin",
-      transformIndexHtml(html: string) {
-        return html.replace(/ crossorigin/g, "");
-      },
-    },
-  ],
-
-  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-  //
-  // 1. prevent Vite from obscuring rust errors
+  plugins: [react()],
   clearScreen: false,
-  // 2. tauri expects a fixed port, fail if that port is not available
-  server: {
-    port: 1420,
-    strictPort: true,
-    host: host || "127.0.0.1",
-    hmr: host
-      ? {
-          protocol: "ws",
-          host,
-          port: 1421,
-        }
-      : undefined,
-    watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
-    },
-  },
-}));
+  // `tauri dev` looks for the page on exactly this port.
+  server: { port: 1420, strictPort: true, host: "127.0.0.1", watch: { ignored: ["**/src-tauri/**"] } },
+  // Everything ships inside the app, so one large file for the map costs nothing to fetch.
+  build: { target: "safari15", chunkSizeWarningLimit: 1200 },
+});

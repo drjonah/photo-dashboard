@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 use crate::db::Db;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::library::ONE;
 
 /// The most common value. A tie goes to the one seen first, so names don't change between runs.
@@ -299,67 +299,31 @@ pub fn recompute(db: &Db, force: bool) -> Result<bool> {
     Ok(true)
 }
 
-pub fn listing(db: &Db, kind: Option<&str>) -> Result<Vec<Value>> {
+/// Newest first. The cover is chosen here rather than when trips are made, because favorites change
+/// and what photos show is known only later: a favorite, else a photo that isn't mostly text.
+/// (CROSS JOIN makes SQLite start from the trip's own photos instead of reading the library for each.)
+pub fn listing(db: &Db) -> Result<Vec<Value>> {
     recompute(db, false)?;
-    db.with(|c| {
-        let sql = if kind.is_some() {
-            "SELECT * FROM events WHERE kind=?1 ORDER BY start DESC, id DESC"
-        } else {
-            "SELECT * FROM events ORDER BY start DESC, id DESC"
-        };
-        let mut stmt = c.prepare(sql)?;
-        let mut rows = Vec::new();
-        let push = |r: &rusqlite::Row| -> rusqlite::Result<Value> {
-            Ok(json!({
-                "id": r.get::<_, i64>("id")?,
-                "kind": r.get::<_, String>("kind")?,
-                "name": r.get::<_, String>("name")?,
-                "start": r.get::<_, String>("start")?,
-                "end": r.get::<_, String>("end")?,
-                "place": r.get::<_, Option<String>>("place")?,
-                "city": r.get::<_, Option<String>>("city")?,
-                "region": r.get::<_, Option<String>>("region")?,
-                "country": r.get::<_, Option<String>>("country")?,
-                "cover": r.get::<_, Option<i64>>("cover")?,
-                "count": r.get::<_, i64>("count")?,
-            }))
-        };
-        if let Some(k) = kind {
-            for r in stmt.query_map([k], |r| push(r))? {
-                rows.push(r?);
-            }
-        } else {
-            for r in stmt.query_map([], |r| push(r))? {
-                rows.push(r?);
-            }
-        }
-        Ok(rows)
-    })
-}
-
-pub fn one(db: &Db, eid: i64) -> Result<Value> {
-    recompute(db, false)?;
-    db.with(|c| {
-        let mut item = c
-            .query_row("SELECT * FROM events WHERE id=?1", [eid], |r| {
-                Ok(json!({
-                    "id": r.get::<_, i64>("id")?,
-                    "kind": r.get::<_, String>("kind")?,
-                    "name": r.get::<_, String>("name")?,
-                    "start": r.get::<_, String>("start")?,
-                    "end": r.get::<_, String>("end")?,
-                    "place": r.get::<_, Option<String>>("place")?,
-                    "cover": r.get::<_, Option<i64>>("cover")?,
-                    "count": r.get::<_, i64>("count")?,
-                }))
-            })
-            .map_err(|_| Error::msg("That trip or event is gone."))?;
+    db.read(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT e.file FROM event_items e JOIN files f ON f.id=e.file WHERE e.event=?1 AND {ONE} ORDER BY f.taken, f.id"
+            "SELECT e.id, e.kind, e.name, e.start, e.end, e.place, e.country, e.count,
+               COALESCE((SELECT f.id FROM event_items i CROSS JOIN files f ON f.id=i.file WHERE i.event=e.id AND {ONE}
+                 ORDER BY fav DESC, kind='photo' DESC, shot, LENGTH(COALESCE(ocr, ''))>24, taken, f.id LIMIT 1), e.cover)
+             FROM events e ORDER BY e.start DESC, e.id DESC"
         ))?;
-        let ids: Vec<i64> = stmt.query_map([eid], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        item["count"] = json!(ids.len());
-        item["ids"] = json!(ids);
-        Ok(item)
+        let rows = stmt.query_map([], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "kind": r.get::<_, String>(1)?,
+                "name": r.get::<_, String>(2)?,
+                "start": r.get::<_, String>(3)?,
+                "end": r.get::<_, String>(4)?,
+                "place": r.get::<_, Option<String>>(5)?,
+                "country": r.get::<_, Option<String>>(6)?,
+                "count": r.get::<_, i64>(7)?,
+                "cover": r.get::<_, Option<i64>>(8)?,
+            }))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     })
 }

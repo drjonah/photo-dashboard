@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { num } from "./format";
+import { Page } from "./Page";
 import { AlbumPage, Albums, OnThisDay, TripPage, Trips } from "./pages/Cards";
 import { Drives } from "./pages/Drives";
 import { Groups } from "./pages/Groups";
@@ -10,7 +11,10 @@ import { broken, go, refresh, route, state, undo, useStore, viewing, type Route 
 import { Empty, Icon, useKeys, type IconName } from "./ui";
 import { Viewer } from "./Viewer";
 
-const MapPage = lazy(() => import("./pages/MapPage").then((m) => ({ default: m.MapPage })));
+const loadMap = () => import("./pages/MapPage");
+const MapPage = lazy(() => loadMap().then((m) => ({ default: m.MapPage })));
+// The map is by far the largest part, so it loads once everything else is on screen.
+setTimeout(() => void loadMap().then((m) => m.prepare()), 2500);
 
 export default function App() {
   const r = useStore(route);
@@ -49,7 +53,7 @@ function Current({ r }: { r: Route }) {
     case "albums": return r.id ? <AlbumPage key={r.id} id={r.id} /> : <Albums />;
     case "trips": return r.id ? <TripPage key={r.id} id={r.id} /> : <Trips />;
     case "day": return <OnThisDay />;
-    case "map": return <Suspense fallback={<main />}><MapPage /></Suspense>;
+    case "map": return <Suspense fallback={<Page title="Map"><div className="map" /></Page>}><MapPage /></Suspense>;
     case "dup": return <Groups key="dup" similar={false} />;
     case "sim": return <Groups key="sim" similar />;
     case "shot": return <Photos key="shot" page="shot" pile="shot" one title="Screenshots" empty={<Empty icon="screen" title="No screenshots left" />} />;

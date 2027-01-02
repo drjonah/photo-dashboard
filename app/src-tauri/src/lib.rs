@@ -107,7 +107,7 @@ async fn log(app: State<'_, Opened>) -> Answer {
 
 #[tauri::command]
 async fn trips(app: State<'_, Opened>) -> Answer {
-    go(app, |e| Ok(json!(events::listing(&e.db, None)?))).await
+    go(app, |e| Ok(json!(events::listing(&e.db)?))).await
 }
 
 /// Where the file is, and permission for the window to play this one file.

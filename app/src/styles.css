@@ -271,6 +271,8 @@ aside dd .link:hover { color: var(--accent); }
 .alike-group { padding: 14px 0 18px; border-bottom: 1px solid var(--line); }
 .alike-row { display: flex; gap: 10px; overflow-x: auto; padding: 10px 2px 4px; }
 .alike-row figure { flex: none; max-width: 420px; }
+.alike-row.fits figure { min-width: 130px; }
+.alike-row.fits .alike-pic { width: 100%; height: auto; }
 .alike-pic { display: block; height: 230px; border-radius: 5px; overflow: hidden; outline: 0 solid transparent; }
 .alike-pic img { width: 100%; height: 100%; object-fit: cover; }
 figure.kept .alike-pic { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--good); }
@@ -285,8 +287,8 @@ figure.gone b { color: var(--bad); }
 .big-group { flex: 1; min-height: 0; border: 0; padding-top: 6px; }
 .alike-group.big-group { display: flex; flex-direction: column; }
 .big-group .alike-row { flex: 1; min-height: 0; justify-content: safe center; }
-.big-group figure { display: flex; flex-direction: column; flex: 1 1 0; min-width: 220px; max-width: none; }
-.big-group .alike-pic { flex: 1; min-height: 0; height: auto; width: 100%; background: none !important; aspect-ratio: auto !important; }
+.big-group figure { display: flex; flex-direction: column; justify-content: center; flex: 1 1 0; min-width: 220px; max-width: none; }
+.big-group .alike-pic { flex: 0 1 auto; min-height: 0; height: auto; width: 100%; background: none !important; }
 .big-group .alike-pic img { object-fit: contain; }
 .big-group figure.kept .alike-pic { box-shadow: none; }
 .big-group figure.kept b { color: var(--good); }
@@ -374,14 +376,14 @@ figure.gone b { color: var(--bad); }
 .tree .icon-btn { width: 22px; height: 22px; }
 
 /* ---- albums, trips, activity ---- */
-.year { font-size: 15px; font-weight: 600; margin: 18px 0 10px; }
-section:first-child > .year { margin-top: 4px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.log-day { font-size: 15px; font-weight: 600; margin: 18px 0 10px; }
+section:first-child > .log-day { margin-top: 4px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
 .cover { position: relative; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; background: var(--up); }
 .cover > img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.3s; }
 .cover:hover > img { transform: scale(1.03); }
 .cover > span { position: absolute; inset: auto 0 0; padding: 40px 14px 11px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.78)); }
-.cover b { display: block; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cover b { display: block; font-size: 17px; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cover small { color: #d9d6d1; }
 .mosaic { display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 2px; width: 100%; height: 100%; }
 .mosaic img { width: 100%; height: 100%; object-fit: cover; min-height: 0; }
@@ -394,7 +396,7 @@ section:first-child > .year { margin-top: 4px; }
 .log small:last-child { text-align: right; }
 
 /* ---- map ---- */
-.map { position: relative; flex: 1; min-height: 0; margin: 0 16px 16px; border-radius: 14px; overflow: hidden; background: #0c0d0e; }
+.map { position: relative; flex: 1; min-height: 0; margin: 0 16px 16px; border-radius: 14px; overflow: hidden; background: radial-gradient(circle at 50% 46%, #1b2735 0, #11161d 46%, #0b0d10 78%); }
 .map .map-in { position: absolute; inset: 0; }
 .map-none { position: absolute; inset: 0; display: flex; background: rgba(12, 13, 14, 0.7); }
 .pin { border-radius: 10px; border: 2px solid #f4f2ee; background: var(--up2); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.6); cursor: pointer; }
