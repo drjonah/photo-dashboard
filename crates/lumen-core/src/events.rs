@@ -9,26 +9,20 @@ use crate::db::Db;
 use crate::error::{Error, Result};
 use crate::library::ITEM;
 
-// tiny Counter helper
-mod collections {
-    use std::collections::HashMap;
-    pub struct Counter<T: Eq + std::hash::Hash + Clone>(HashMap<T, usize>);
-    impl<T: Eq + std::hash::Hash + Clone> Counter<T> {
-        pub fn new() -> Self {
-            Self(HashMap::new())
-        }
-        pub fn add(&mut self, k: T) {
-            *self.0.entry(k).or_insert(0) += 1;
-        }
-        pub fn most_common(&self) -> Option<(T, usize)> {
-            self.0.iter().max_by_key(|(_, n)| *n).map(|(k, n)| (k.clone(), *n))
-        }
-        pub fn is_empty(&self) -> bool {
-            self.0.is_empty()
-        }
+/// The most common value. A tie goes to the one seen first, so names don't change between runs.
+fn most_common<T: Eq + std::hash::Hash + Clone>(items: impl Iterator<Item = T>) -> Option<T> {
+    let mut seen: HashMap<T, (usize, usize)> = HashMap::new();
+    for (i, k) in items.enumerate() {
+        seen.entry(k).or_insert((0, i)).0 += 1;
     }
+    seen.into_iter().max_by_key(|(_, (n, first))| (*n, std::cmp::Reverse(*first))).map(|(k, _)| k)
 }
-use collections::Counter;
+
+/// Two photos an hour apart are not an event.
+const EVENT_MIN: usize = 6;
+
+/// Close enough to home that it isn't a trip, even when the nearest town has another name.
+const HOME_KM: f64 = 50.0;
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -73,13 +67,7 @@ fn city_key(p: &Photo) -> Option<(String, String, String)> {
 }
 
 pub fn home_of(photos: &[Photo]) -> Option<Value> {
-    let mut cities = Counter::new();
-    for p in photos {
-        if let Some(k) = city_key(p) {
-            cities.add(k);
-        }
-    }
-    if let Some((key, _)) = cities.most_common() {
+    if let Some(key) = most_common(photos.iter().filter_map(city_key)) {
         let mut lats: Vec<f64> = photos.iter().filter(|p| city_key(p).as_ref() == Some(&key)).filter_map(|p| p.lat).collect();
         let mut lons: Vec<f64> = photos.iter().filter(|p| city_key(p).as_ref() == Some(&key)).filter_map(|p| p.lon).collect();
         lats.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -92,25 +80,14 @@ pub fn home_of(photos: &[Photo]) -> Option<Value> {
     None
 }
 
-fn is_away(photo: &Photo, home: &Value) -> bool {
-    if let (Some(city), Some(hc)) = (&photo.city, home.get("city").and_then(|v| v.as_str())) {
-        let key = (city.clone(), photo.region.clone().unwrap_or_default(), photo.country.clone().unwrap_or_default());
-        let home_key = (
-            hc.to_string(),
-            home.get("region").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            home.get("country").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        );
-        return key != home_key;
+/// Whether a photo was taken away from home, or None when it doesn't say where it was taken.
+fn is_away(photo: &Photo, home: &Value) -> Option<bool> {
+    let n = |k: &str| home.get(k).and_then(|v| v.as_f64());
+    if let (Some(lat), Some(lon), Some(hlat), Some(hlon)) = (photo.lat, photo.lon, n("lat"), n("lon")) {
+        return Some(haversine(lat, lon, hlat, hlon) > HOME_KM);
     }
-    if let (Some(lat), Some(lon), Some(hlat), Some(hlon)) = (
-        photo.lat,
-        photo.lon,
-        home.get("lat").and_then(|v| v.as_f64()),
-        home.get("lon").and_then(|v| v.as_f64()),
-    ) {
-        return haversine(lat, lon, hlat, hlon) > 50.0;
-    }
-    false
+    let text = |k: &str| home.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    city_key(photo).map(|key| key != (text("city"), text("region"), text("country")))
 }
 
 fn same_place(a: &Photo, b: &Photo) -> bool {
@@ -124,13 +101,7 @@ fn same_place(a: &Photo, b: &Photo) -> bool {
 }
 
 fn place_name(photos: &[Photo]) -> Option<String> {
-    let mut c = Counter::new();
-    for p in photos {
-        if let Some(city) = &p.city {
-            c.add(city.clone());
-        }
-    }
-    c.most_common().map(|(n, _)| n)
+    most_common(photos.iter().filter_map(|p| p.city.clone()))
 }
 
 pub fn name_for(place: Option<&str>, start: chrono::NaiveDateTime, end: chrono::NaiveDateTime) -> String {
@@ -167,32 +138,34 @@ pub fn cluster_events(photos: &[Photo]) -> Vec<Vec<Photo>> {
         }
     }
     groups.push(current);
-    groups.into_iter().filter(|g| g.len() >= 2).collect()
+    groups.into_iter().filter(|g| g.len() >= EVENT_MIN).collect()
 }
 
 pub fn cluster_trips(photos: &[Photo], home: &Option<Value>) -> Vec<Vec<Photo>> {
     let Some(home) = home else { return vec![] };
-    let mut trips = Vec::new();
-    let mut current = Vec::new();
-    let mut last_away = None;
+    let mut trips: Vec<Vec<Photo>> = Vec::new();
+    let mut current: Vec<Photo> = Vec::new();
+    // Screenshots and saved pictures have no place. They belong to a trip only if the trip
+    // carries on after them, and they never end one.
+    let mut unplaced: Vec<Photo> = Vec::new();
     for p in photos {
-        if is_away(p, home) {
-            if !current.is_empty() {
-                if let Some(prev) = last_away {
-                    if p.when - prev > chrono::Duration::hours(36) {
-                        trips.push(current);
-                        current = vec![p.clone()];
-                        last_away = Some(p.when);
-                        continue;
-                    }
+        match is_away(p, home) {
+            Some(true) => {
+                if current.last().is_some_and(|prev| p.when - prev.when > chrono::Duration::hours(36)) {
+                    trips.push(std::mem::take(&mut current));
+                    unplaced.clear();
+                }
+                current.append(&mut unplaced);
+                current.push(p.clone());
+            }
+            Some(false) => {
+                unplaced.clear();
+                if !current.is_empty() {
+                    trips.push(std::mem::take(&mut current));
                 }
             }
-            current.push(p.clone());
-            last_away = Some(p.when);
-        } else if !current.is_empty() {
-            trips.push(current);
-            current = Vec::new();
-            last_away = None;
+            None if !current.is_empty() => unplaced.push(p.clone()),
+            None => {}
         }
     }
     if !current.is_empty() {
@@ -285,6 +258,12 @@ fn signature(db: &Db) -> Result<String> {
     })
 }
 
+/// Trips and events are rebuilt when photos change. An ID taken from the first photo keeps an
+/// open trip pointing at the same trip afterwards.
+fn event_id(rec: &Value) -> Option<i64> {
+    Some(rec["ids"].get(0)?.as_i64()? * 2 + i64::from(rec["kind"] == "trip"))
+}
+
 pub fn recompute(db: &Db, force: bool) -> Result<bool> {
     let sig = signature(db)?;
     if !force && db.setting("events_sig")?.as_deref() == Some(&sig) {
@@ -296,11 +275,11 @@ pub fn recompute(db: &Db, force: bool) -> Result<bool> {
         c.execute("DELETE FROM events", [])?;
         for rec in built["trips"].as_array().into_iter().flatten().chain(built["events"].as_array().into_iter().flatten()) {
             c.execute(
-                "INSERT INTO events(kind,name,start,end,place,city,region,country,cover,count) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                "INSERT INTO events(kind,name,start,end,place,city,region,country,cover,count,id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
                 params![
                     rec["kind"].as_str(), rec["name"].as_str(), rec["start"].as_str(), rec["end"].as_str(),
                     rec["place"].as_str(), rec["city"].as_str(), rec["region"].as_str(), rec["country"].as_str(),
-                    rec["cover"].as_i64(), rec["count"].as_i64()
+                    rec["cover"].as_i64(), rec["count"].as_i64(), event_id(rec)
                 ],
             )?;
             let eid = c.last_insert_rowid();
@@ -330,7 +309,7 @@ pub fn listing(db: &Db, kind: Option<&str>) -> Result<Vec<Value>> {
         };
         let mut stmt = c.prepare(sql)?;
         let mut rows = Vec::new();
-        let mut push = |r: &rusqlite::Row| -> rusqlite::Result<Value> {
+        let push = |r: &rusqlite::Row| -> rusqlite::Result<Value> {
             Ok(json!({
                 "id": r.get::<_, i64>("id")?,
                 "kind": r.get::<_, String>("kind")?,
@@ -378,19 +357,9 @@ pub fn one(db: &Db, eid: i64) -> Result<Value> {
         let mut stmt = c.prepare(&format!(
             "SELECT e.file FROM event_items e JOIN files f ON f.id=e.file WHERE e.event=?1 AND {ITEM} ORDER BY f.taken, f.id"
         ))?;
-        let ids: Vec<i64> = stmt.query_map([eid], |r| r.get(0))?.filter_map(|r| r.ok()).collect();
+        let ids: Vec<i64> = stmt.query_map([eid], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         item["count"] = json!(ids.len());
         item["ids"] = json!(ids);
         Ok(item)
     })
-}
-
-pub fn ids_for(db: &Db, eid: i64) -> Result<Vec<i64>> {
-    Ok(one(db, eid)?["ids"].as_array().unwrap().iter().filter_map(|v| v.as_i64()).collect())
-}
-
-// silence unused import if Counter helper used
-#[allow(dead_code)]
-fn _c() {
-    let _ = HashMap::<i32, i32>::new();
 }

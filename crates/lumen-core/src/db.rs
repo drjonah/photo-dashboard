@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE TABLE IF NOT EXISTS event_items(
   event INTEGER NOT NULL, file INTEGER NOT NULL, PRIMARY KEY(event, file));
 CREATE INDEX IF NOT EXISTS e_kind ON events(kind, start);
+CREATE INDEX IF NOT EXISTS v_quick ON vision(quick);
 "#;
 
 pub fn default_home() -> PathBuf {
@@ -112,9 +113,29 @@ fn dirs_home() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// Two copies of the app working on one index could move the same files twice.
+fn only_one(home: &Path) -> Result<Option<std::fs::File>> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(home.join("lock"))?;
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(Error::msg("Lumen is already open in another window."));
+        }
+        Ok(Some(f))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = home;
+        Ok(None)
+    }
+}
+
 pub struct Db {
     pub home: PathBuf,
+    _lock: Option<std::fs::File>,
     conn: ReentrantMutex<Connection>,
+    readers: parking_lot::Mutex<Vec<Connection>>,
     pub rev: AtomicU64,
 }
 
@@ -122,13 +143,16 @@ impl Db {
     pub fn open(home: impl AsRef<Path>) -> Result<Self> {
         let home = home.as_ref().to_path_buf();
         std::fs::create_dir_all(&home)?;
+        let lock = only_one(&home)?;
         let conn = Connection::open(home.join("library.db"))?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
         conn.execute_batch(SCHEMA)?;
         migrate(&conn)?;
         Ok(Self {
             home,
+            _lock: lock,
             conn: ReentrantMutex::new(conn),
+            readers: Default::default(),
             rev: AtomicU64::new(0),
         })
     }
@@ -151,18 +175,45 @@ impl Db {
     }
 
     pub fn tx<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let g = self.conn.lock();
-        g.execute_batch("BEGIN IMMEDIATE")?;
-        match f(&g) {
-            Ok(v) => {
-                g.execute_batch("COMMIT")?;
-                Ok(v)
-            }
-            Err(e) => {
-                let _ = g.execute_batch("ROLLBACK");
-                Err(e)
+        /// Undoes everything unless it was committed, even if the work panics.
+        struct Open<'a>(&'a Connection);
+        impl Drop for Open<'_> {
+            fn drop(&mut self) {
+                if !self.0.is_autocommit() {
+                    let _ = self.0.execute_batch("ROLLBACK");
+                }
             }
         }
+        let g = self.conn.lock();
+        g.execute_batch("BEGIN IMMEDIATE")?;
+        let open = Open(&g);
+        let v = f(&g)?;
+        open.0.execute_batch("COMMIT")?;
+        Ok(v)
+    }
+
+    /// Read on a connection of its own, so looking around never waits for a scan to save.
+    /// Sees only what was committed, so don't use it inside `tx`.
+    pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let idle = self.readers.lock().pop();
+        let conn = match idle {
+            Some(c) => c,
+            None => {
+                let c = Connection::open_with_flags(
+                    self.home.join("library.db"),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                )?;
+                c.busy_timeout(std::time::Duration::from_secs(5))?;
+                c.execute_batch("PRAGMA query_only=ON; PRAGMA cache_size=-32000;")?;
+                c
+            }
+        };
+        let out = f(&conn);
+        let mut idle = self.readers.lock();
+        if idle.len() < 4 {
+            idle.push(conn);
+        }
+        out
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -217,23 +268,10 @@ fn migrate(conn: &Connection) -> Result<()> {
         "CREATE INDEX IF NOT EXISTS f_similar ON files(similar);
          CREATE INDEX IF NOT EXISTS f_taken ON files(taken);
          CREATE INDEX IF NOT EXISTS f_camera ON files(camera);
-         CREATE TABLE IF NOT EXISTS similar_keepers(grp INTEGER PRIMARY KEY, file INTEGER NOT NULL);",
+         CREATE INDEX IF NOT EXISTS f_when ON files(taken DESC, id DESC);
+         UPDATE files SET taken=strftime('%Y-%m-%dT%H:%M:%S', mtime/1000000000, 'unixepoch') WHERE taken IS NULL OR taken='';",
     )?;
-    conn.execute_batch(SCHEMA)?;
     Ok(())
-}
-
-pub fn col_i64(row: &Row, name: &str) -> rusqlite::Result<i64> {
-    row.get(name)
-}
-pub fn col_opt_i64(row: &Row, name: &str) -> rusqlite::Result<Option<i64>> {
-    row.get(name)
-}
-pub fn col_str(row: &Row, name: &str) -> rusqlite::Result<String> {
-    row.get(name)
-}
-pub fn col_opt_str(row: &Row, name: &str) -> rusqlite::Result<Option<String>> {
-    row.get(name)
 }
 
 pub fn json_row(row: &Row) -> rusqlite::Result<Value> {
@@ -257,8 +295,4 @@ pub fn json_row(row: &Row) -> rusqlite::Result<Value> {
 
 pub fn now() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string()
-}
-
-pub fn err_sql(e: rusqlite::Error) -> Error {
-    Error::Sql(e)
 }

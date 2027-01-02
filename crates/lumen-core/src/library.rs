@@ -9,7 +9,6 @@ use std::sync::OnceLock;
 use crate::db::Db;
 use crate::drives;
 use crate::error::{Error, Result};
-use crate::media;
 
 pub const ITEM: &str = "state='ok' AND parent IS NULL AND kind!='sidecar'";
 pub const OPEN: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND protected=0 AND decision IS NULL";
@@ -136,7 +135,7 @@ pub fn public(r: &FileRow) -> Value {
         "lat": r.lat, "lon": r.lon, "copies": r.copies, "is_extra": r.is_extra,
         "safe_extra": r.safe_extra, "keeper": r.keeper, "decision": r.decision,
         "protected": r.protected, "similar": r.similar, "size": r.item_size,
-        "placeholder": r.placeholder, "fav": r.fav != 0, "albums": r.albums,
+        "placeholder": r.placeholder.clone().or_else(|| r.phash.as_deref().and_then(crate::phash::color_of)), "fav": r.fav != 0, "albums": r.albums,
         "city": r.city, "region": r.region, "country": r.country,
         "quick": r.quick, "full": r.full, "rel": r.rel,
     })
@@ -147,8 +146,7 @@ pub fn bundle(db: &Db, source: i64, folder: &str) -> Result<()> {
         let mut stmt = c.prepare("SELECT * FROM files WHERE source=?1 AND dir=?2 AND state='ok'")?;
         let rows: Vec<FileRow> = stmt
             .query_map(params![source, folder], file_from_row)?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<rusqlite::Result<_>>()?;
         let mut by_stem: HashMap<String, Vec<&FileRow>> = HashMap::new();
         for r in &rows {
             let stem = PathStem::of(&r.name);
@@ -258,12 +256,11 @@ pub fn apply_rules(db: &Db, source: i64) -> Result<()> {
         let mut stmt = c.prepare("SELECT dir, rule FROM rules WHERE source=?1")?;
         let rules: Vec<(String, String)> = stmt
             .query_map([source], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<rusqlite::Result<_>>()?;
         let skip: Vec<_> = rules.iter().filter(|r| r.1 == "skip").map(|r| r.0.clone()).collect();
         let keep: Vec<_> = rules.iter().filter(|r| r.1 == "protect").map(|r| r.0.clone()).collect();
         let mut dirs = c.prepare("SELECT DISTINCT dir FROM files WHERE source=?1 AND state='ok'")?;
-        let dir_list: Vec<String> = dirs.query_map([source], |r| r.get(0))?.filter_map(|r| r.ok()).collect();
+        let dir_list: Vec<String> = dirs.query_map([source], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         for d in dir_list {
             if skip.iter().any(|s| drives::inside(&d, s)) {
                 c.execute("DELETE FROM files WHERE source=?1 AND dir=?2 AND state='ok'", params![source, d])?;
@@ -282,13 +279,13 @@ pub fn apply_rules(db: &Db, source: i64) -> Result<()> {
 pub fn regroup(db: &Db) -> Result<()> {
     db.tx(|c| {
         c.execute(
-            &format!("UPDATE files SET copies=1, is_extra=0, safe_extra=0, keeper=NULL WHERE {ITEM}"),
+            &format!("UPDATE files SET copies=1, is_extra=0, safe_extra=0, keeper=NULL WHERE {ITEM} AND (copies!=1 OR is_extra!=0 OR safe_extra!=0 OR keeper IS NOT NULL)"),
             [],
         )?;
         let mut stmt = c.prepare(&format!(
             "SELECT * FROM files WHERE {ITEM} AND full IN (SELECT full FROM files WHERE {ITEM} AND full IS NOT NULL GROUP BY full HAVING COUNT(*)>1)"
         ))?;
-        let members: Vec<FileRow> = stmt.query_map([], file_from_row)?.filter_map(|r| r.ok()).collect();
+        let members: Vec<FileRow> = stmt.query_map([], file_from_row)?.collect::<rusqlite::Result<_>>()?;
         if !members.is_empty() {
             pick_keepers(c, &members)?;
         }
@@ -320,7 +317,7 @@ fn pick_keepers(c: &Connection, members: &[FileRow]) -> Result<()> {
         content.insert(m.id, HashSet::from([m.full.clone().unwrap_or_default()]));
     }
     for m in members {
-        let mut stmt = c.prepare("SELECT id, full FROM files WHERE state='ok' AND parent=?1")?;
+        let mut stmt = c.prepare_cached("SELECT id, full FROM files WHERE state='ok' AND parent=?1")?;
         for r in stmt.query_map([m.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))? {
             let (id, full) = r?;
             content.get_mut(&m.id).unwrap().insert(full.unwrap_or_else(|| format!("unread:{id}")));
@@ -359,52 +356,34 @@ fn pick_keepers(c: &Connection, members: &[FileRow]) -> Result<()> {
 }
 
 pub fn regroup_similar(db: &Db) -> Result<()> {
-    let rows: Vec<(i64, String)> = db.with(|c| {
+    let (prints, before) = db.with(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT id, phash FROM files WHERE {ITEM} AND kind='photo' AND phash IS NOT NULL"
+            "SELECT id, phash, similar FROM files WHERE {ITEM} AND kind='photo' AND phash IS NOT NULL"
         ))?;
-        let v = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .filter_map(|r| r.ok())
-            .collect();
-        Ok(v)
-    })?;
-    let mut parent: HashMap<i64, i64> = rows.iter().map(|(id, _)| (*id, *id)).collect();
-    fn find(parent: &mut HashMap<i64, i64>, mut x: i64) -> i64 {
-        while parent[&x] != x {
-            let p = parent[&x];
-            parent.insert(x, parent[&p]);
-            x = parent[&x];
-        }
-        x
-    }
-    for i in 0..rows.len() {
-        for j in i + 1..rows.len() {
-            if crate::phash::alike(&rows[i].1, &rows[j].1) {
-                let ra = find(&mut parent, rows[i].0);
-                let rb = find(&mut parent, rows[j].0);
-                if ra != rb {
-                    parent.insert(rb, ra);
-                }
+        let mut prints = Vec::new();
+        let mut before: HashMap<i64, i64> = HashMap::new();
+        for r in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?)))? {
+            let (id, phash, similar) = r?;
+            prints.extend(crate::phash::Print::parse(id, &phash));
+            if let Some(g) = similar {
+                before.insert(id, g);
             }
         }
-    }
-    let mut groups: HashMap<i64, Vec<i64>> = HashMap::new();
-    let ids: Vec<i64> = parent.keys().copied().collect();
-    for i in ids {
-        let r = find(&mut parent, i);
-        groups.entry(r).or_default().push(i);
+        Ok((prints, before))
+    })?;
+    let mut after: HashMap<i64, i64> = HashMap::new();
+    for group in crate::phash::groups(prints) {
+        for id in &group {
+            after.insert(*id, group[0]);
+        }
     }
     db.tx(|c| {
-        c.execute(&format!("UPDATE files SET similar=NULL WHERE {ITEM}"), [])?;
-        for members in groups.values() {
-            if members.len() < 2 {
-                continue;
-            }
-            let gid = *members.iter().min().unwrap();
-            for id in members {
-                c.execute("UPDATE files SET similar=?1 WHERE id=?2", params![gid, id])?;
-            }
+        let mut set = c.prepare("UPDATE files SET similar=?1 WHERE id=?2")?;
+        for id in before.keys().filter(|id| !after.contains_key(id)) {
+            set.execute(params![None::<i64>, id])?;
+        }
+        for (id, g) in after.iter().filter(|(id, g)| before.get(id) != Some(g)) {
+            set.execute(params![g, id])?;
         }
         Ok(())
     })?;
@@ -418,7 +397,8 @@ pub fn decide(db: &Db, ids: &[i64], decision: Option<&str>, all_copies: bool) ->
     }
     let n = db.tx(|c| {
         let mut rows = by_ids(c, ids)?;
-        rows.retain(|r| r.state == "ok" && r.parent.is_none());
+        let mut once = HashSet::new();
+        rows.retain(|r| r.state == "ok" && r.parent.is_none() && once.insert(r.id));
         if all_copies {
             let keys: HashSet<String> = rows.iter().filter(|r| r.full.is_some() && r.copies > 1).filter_map(|r| r.full.clone()).collect();
             let mut seen: HashSet<i64> = rows.iter().map(|r| r.id).collect();
@@ -449,23 +429,16 @@ pub fn decide(db: &Db, ids: &[i64], decision: Option<&str>, all_copies: bool) ->
     Ok(n)
 }
 
+/// A mark can change which copy is kept, but only among copies of the same picture.
 fn pick_keepers_after(c: &Connection, changed: &[FileRow]) -> Result<()> {
-    let keys: Vec<String> = changed.iter().filter_map(|r| r.full.clone()).collect();
-    if keys.is_empty() {
-        return Ok(());
+    let keys: HashSet<&String> = changed.iter().filter_map(|r| r.full.as_ref()).collect();
+    for key in keys {
+        let mut stmt = c.prepare_cached(&format!("SELECT * FROM files WHERE {ITEM} AND full=?1"))?;
+        let members: Vec<FileRow> = stmt.query_map([key], file_from_row)?.collect::<rusqlite::Result<_>>()?;
+        if members.len() > 1 {
+            pick_keepers(c, &members)?;
+        }
     }
-    c.execute(
-        &format!("UPDATE files SET copies=1, is_extra=0, safe_extra=0, keeper=NULL WHERE {ITEM}"),
-        [],
-    )?;
-    let mut stmt = c.prepare(&format!(
-        "SELECT * FROM files WHERE {ITEM} AND full IN (SELECT full FROM files WHERE {ITEM} AND full IS NOT NULL GROUP BY full HAVING COUNT(*)>1)"
-    ))?;
-    let members: Vec<FileRow> = stmt.query_map([], file_from_row)?.filter_map(|r| r.ok()).collect();
-    if !members.is_empty() {
-        pick_keepers(c, &members)?;
-    }
-    let _ = keys;
     Ok(())
 }
 
@@ -478,8 +451,7 @@ pub fn undo(db: &Db) -> Result<i64> {
         )?;
         let rows: Vec<(i64, Option<String>, Option<String>, i64)> = stmt
             .query_map([b], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<rusqlite::Result<_>>()?;
         for (file, prev, _, protected) in &rows {
             let prev = if *protected != 0 && prev.as_deref() == Some("delete") {
                 None
@@ -543,11 +515,11 @@ pub fn mark_extras(db: &Db, keys: &[String]) -> Result<i64> {
 }
 
 pub fn similar_group(db: &Db, gid: i64) -> Result<Value> {
-    db.with(|c| {
+    db.read(|c| {
         let mut stmt = c.prepare(
             "SELECT f.* FROM files f JOIN sources s ON s.id=f.source WHERE f.state='ok' AND f.parent IS NULL AND f.kind!='sidecar' AND f.is_extra=0 AND f.similar=?1 ORDER BY s.position, f.rel",
         )?;
-        let rows: Vec<FileRow> = stmt.query_map([gid], file_from_row)?.filter_map(|r| r.ok()).collect();
+        let rows: Vec<FileRow> = stmt.query_map([gid], file_from_row)?.collect::<rusqlite::Result<_>>()?;
         if rows.is_empty() {
             return Ok(json!({"key": format!("s:{gid}"), "items": [], "similar": true}));
         }
@@ -567,9 +539,11 @@ pub fn similar_group(db: &Db, gid: i64) -> Result<Value> {
             (
                 m.decision.as_deref() == Some("delete"),
                 m.id != chosen.unwrap_or(-1),
+                m.fav == 0,
                 -px,
                 m.live == 0,
                 m.edited != 0,
+                -m.item_size, // same dimensions: the less compressed one
                 *position.get(&m.source).unwrap_or(&999),
                 m.rel.len(),
                 m.rel.clone(),
@@ -596,11 +570,23 @@ pub fn mark_similar_others(db: &Db, key: &str) -> Result<i64> {
     let g = similar_group(db, gid)?;
     let items = g["items"].as_array().cloned().unwrap_or_default();
     let keep = items.iter().find(|i| i["id"] == i["keeper"]).and_then(|i| i["id"].as_i64());
-    let ids: Vec<i64> = items
+    let Some(keep) = keep else { return Ok(0) };
+    let others: Vec<i64> = items
         .iter()
-        .filter(|i| i["id"].as_i64() != keep && i["decision"].is_null() && i["protected"].as_i64() == Some(0))
+        .filter(|i| i["decision"].is_null() && i["protected"].as_i64() == Some(0))
         .filter_map(|i| i["id"].as_i64())
+        .filter(|id| *id != keep)
         .collect();
+    // A group forms around its centre, and the kept photo may not be that one. Only mark
+    // photos that look like the photo being kept.
+    let prints: HashMap<i64, crate::phash::Print> = db.with(|c| {
+        Ok(by_ids(c, &[&others[..], &[keep]].concat())?
+            .iter()
+            .filter_map(|r| Some((r.id, crate::phash::Print::parse(r.id, r.phash.as_deref()?)?)))
+            .collect())
+    })?;
+    let Some(kept) = prints.get(&keep) else { return Ok(0) };
+    let ids: Vec<i64> = others.into_iter().filter(|id| prints.get(id).is_some_and(|p| p.alike(kept))).collect();
     decide(db, &ids, Some("delete"), false)
 }
 
@@ -618,7 +604,7 @@ fn by_ids(c: &Connection, ids: &[i64]) -> Result<Vec<FileRow>> {
 }
 
 pub fn counts(db: &Db) -> Result<Value> {
-    db.with(|c| {
+    db.read(|c| {
         let mut out = serde_json::Map::new();
         for p in ["dup", "sim", "shot", "rest"] {
             let pred = pile_pred(p).unwrap();
@@ -642,6 +628,8 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
         format!("{ITEM} AND decision='delete'")
     } else if pile == "library" {
         ITEM.to_string()
+    } else if pile == "trash" {
+        "id IN (SELECT item FROM trash WHERE status='moved')".to_string()
     } else {
         OPEN.to_string()
     }];
@@ -672,11 +660,43 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
         where_.push("substr(taken,1,10)<=?".into());
         args.push(V::Text(to.into()));
     }
-    if let Some(kind) = f.get("kind").and_then(|v| v.as_str()) {
-        if kind == "photo" || kind == "video" {
+    match f.get("kind").and_then(|v| v.as_str()) {
+        Some(kind @ ("photo" | "video")) => {
             where_.push("kind=?".into());
             args.push(V::Text(kind.into()));
         }
+        Some("live") => where_.push("live=1".into()),
+        Some("shot") => where_.push("shot=1".into()),
+        _ => {}
+    }
+    if let Some(city) = f.get("city").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        where_.push("city=?".into());
+        args.push(V::Text(city.into()));
+    }
+    if let Some(b) = f.get("box").and_then(|v| v.as_array()).filter(|b| b.len() == 4) {
+        // west, south, east, north
+        let n = |i: usize| b[i].as_f64().unwrap_or(0.0);
+        where_.push("lat BETWEEN ? AND ?".into());
+        args.extend([V::Real(n(1)), V::Real(n(3))]);
+        // A box across the date line has its west side east of its east side.
+        where_.push(if n(0) <= n(2) { "lon BETWEEN ? AND ?" } else { "(lon>=? OR lon<=?)" }.into());
+        args.extend([V::Real(n(0)), V::Real(n(2))]);
+    }
+    if f.get("fav").and_then(|v| v.as_bool()) == Some(true) {
+        where_.push("fav=1".into());
+    }
+    if let Some(id) = f.get("album").and_then(|v| v.as_i64()) {
+        where_.push(crate::albums::in_album(id));
+    }
+    if let Some(id) = f.get("event").and_then(|v| v.as_i64()) {
+        where_.push(format!("id IN (SELECT file FROM event_items WHERE event={id})"));
+    }
+    if let Some(day) = f.get("day").and_then(|v| v.as_str()).and_then(|d| d.parse::<chrono::NaiveDate>().ok()) {
+        use chrono::Datelike;
+        let keys = crate::browse::on_this_day_keys(day);
+        where_.push(format!("substr(taken,6,5) IN ({})", keys.iter().map(|(m, d)| format!("'{m:02}-{d:02}'")).collect::<Vec<_>>().join(",")));
+        where_.push("substr(taken,1,4)<?".into());
+        args.push(V::Text(day.year().to_string()));
     }
     if let Some(min) = f.get("min_size").and_then(|v| v.as_i64()).filter(|n| *n > 0) {
         where_.push("item_size>=?".into());
@@ -700,7 +720,7 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
     }
     if let Some(q) = f.get("q").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
         let today = chrono::Local::now().date_naive();
-        let (extra, extra_args) = crate::search::clause(q, today, &[]);
+        let (extra, extra_args) = crate::search::clause(q, today);
         if !extra.is_empty() {
             where_.push(extra);
             for a in extra_args {
@@ -719,53 +739,85 @@ fn sort_sql(sort: &str) -> &'static str {
     }
 }
 
-pub fn items(db: &Db, pile: &str, offset: i64, limit: i64) -> Result<Value> {
-    items_filtered(db, pile, &json!({}), "big", offset, limit)
-}
-
-pub fn items_filtered(db: &Db, pile: &str, f: &Value, sort: &str, offset: i64, limit: i64) -> Result<Value> {
+/// Everything a grid needs to lay out a whole pile at once, as parallel lists. Details of a
+/// single photo are read when it is opened.
+pub fn grid(db: &Db, pile: &str, f: &Value, sort: &str) -> Result<Value> {
     let (w, args) = pile_sql(pile, f);
-    db.with(|c| {
-        let total: i64 = c.query_row(
-            &format!("SELECT COUNT(*) FROM files WHERE {w}"),
-            rusqlite::params_from_iter(args.iter()),
-            |r| r.get(0),
-        )?;
+    db.read(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT * FROM files WHERE {w} ORDER BY {} LIMIT ? OFFSET ?",
+            "SELECT id, source, width, height, kind, live, fav, shot, protected, decision, copies, similar IS NOT NULL AND is_extra=0, duration, phash, substr(taken,1,10), city, item_size FROM files WHERE {w} ORDER BY {}",
             sort_sql(sort)
         ))?;
-        let mut qargs = args.clone();
-        qargs.push(rusqlite::types::Value::Integer(limit.max(1)));
-        qargs.push(rusqlite::types::Value::Integer(offset.max(0)));
-        let rows: Vec<FileRow> = stmt
-            .query_map(rusqlite::params_from_iter(qargs.iter()), file_from_row)?
-            .filter_map(|r| r.ok())
+        let (mut ids, mut src, mut ratio, mut flags, mut color) = (vec![], vec![], vec![], vec![], vec![]);
+        let mut secs = serde_json::Map::new();
+        let mut days: Vec<(String, i64, HashMap<String, i64>)> = Vec::new();
+        let mut bytes = 0i64;
+        let mut rows = stmt.query(rusqlite::params_from_iter(args.iter()))?;
+        while let Some(r) = rows.next()? {
+            let id: i64 = r.get(0)?;
+            let (wide, tall): (Option<i64>, Option<i64>) = (r.get(2)?, r.get(3)?);
+            let on = |i: usize, bit: i64| -> rusqlite::Result<i64> { Ok(if r.get::<_, i64>(i)? != 0 { bit } else { 0 }) };
+            let kind: String = r.get(4)?;
+            let decision: Option<String> = r.get(9)?;
+            let mut flag = on(5, 2)? | on(6, 4)? | on(7, 8)? | on(8, 16)? | on(11, 256)?;
+            flag |= i64::from(kind == "video");
+            flag |= match decision.as_deref() {
+                Some("delete") => 32,
+                Some("keep") => 64,
+                _ => 0,
+            };
+            flag |= if r.get::<_, i64>(10)? > 1 { 128 } else { 0 };
+            ids.push(id);
+            src.push(r.get::<_, i64>(1)?);
+            ratio.push(match (wide, tall) {
+                (Some(w), Some(h)) if w > 0 && h > 0 => (w * 100 / h).clamp(30, 400),
+                _ => 133,
+            });
+            flags.push(flag);
+            color.push(r.get::<_, Option<String>>(13)?.and_then(|p| p.get(16..22).map(str::to_string)).unwrap_or_default());
+            if let Some(d) = r.get::<_, Option<f64>>(12)? {
+                secs.insert(id.to_string(), json!(d.round() as i64));
+            }
+            let day = r.get::<_, Option<String>>(14)?.unwrap_or_default();
+            if days.last().map(|d| &d.0) != Some(&day) {
+                days.push((day, 0, HashMap::new()));
+            }
+            let last = days.last_mut().unwrap();
+            last.1 += 1;
+            if let Some(city) = r.get::<_, Option<String>>(15)? {
+                *last.2.entry(city).or_insert(0) += 1;
+            }
+            bytes += r.get::<_, i64>(16)?;
+        }
+        let days: Vec<Value> = days
+            .into_iter()
+            .map(|(d, n, cities)| {
+                let mut cities: Vec<_> = cities.into_iter().collect();
+                cities.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                json!([d, n, cities.into_iter().take(2).map(|c| c.0).collect::<Vec<_>>().join(", ")])
+            })
             .collect();
-        let mut out: Vec<Value> = rows.iter().map(public).collect();
-        let keepers: Vec<i64> = rows.iter().filter_map(|r| r.keeper).collect();
-        let mut where_kept = HashMap::new();
-        for id in keepers {
-            if let Some(k) = c.query_row("SELECT source, dir FROM files WHERE id=?1", [id], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            }).optional()? {
-                where_kept.insert(id, k);
-            }
-        }
-        for o in &mut out {
-            if let Some(kid) = o["keeper"].as_i64() {
-                if let Some((src, dir)) = where_kept.get(&kid) {
-                    o["keeper_source"] = json!(src);
-                    o["keeper_dir"] = json!(dir);
-                }
-            }
-        }
-        Ok(json!({"items": out, "total": total}))
+        Ok(json!({"ids": ids, "src": src, "ratio": ratio, "flags": flags, "color": color, "secs": secs, "days": days, "bytes": bytes}))
     })
 }
 
-pub fn groups(db: &Db, similar: bool, offset: i64, limit: i64) -> Result<Value> {
-    groups_filtered(db, similar, &json!({}), "big", offset, limit)
+/// What a pile can be narrowed down by.
+pub fn facets(db: &Db, pile: &str, f: &Value) -> Result<Value> {
+    let (w, args) = pile_sql(pile, f);
+    db.read(|c| {
+        let list = |col: &str, order: &str| -> Result<Vec<Value>> {
+            let mut stmt = c.prepare(&format!("SELECT {col} v, COUNT(*) n FROM files WHERE {w} GROUP BY 1 ORDER BY {order} LIMIT 60"))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                Ok(json!([r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?]))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        Ok(json!({
+            "cameras": list("camera", "n DESC, v")?,
+            "cities": list("city", "n DESC, v")?,
+            "years": list("substr(taken,1,4)", "v DESC")?,
+        }))
+    })
 }
 
 pub fn groups_filtered(db: &Db, similar: bool, f: &Value, sort: &str, offset: i64, limit: i64) -> Result<Value> {
@@ -777,7 +829,7 @@ pub fn groups_filtered(db: &Db, similar: bool, f: &Value, sort: &str, offset: i6
         _ => "MAX(item_size)*COUNT(*) DESC",
     };
     let key_col = if similar { "similar" } else { "full" };
-    let raw = db.with(|c| {
+    let raw = db.read(|c| {
         let total: i64 = c.query_row(
             &format!("SELECT COUNT(DISTINCT {key_col}) FROM files WHERE {w}"),
             rusqlite::params_from_iter(args.iter()),
@@ -792,20 +844,18 @@ pub fn groups_filtered(db: &Db, similar: bool, f: &Value, sort: &str, offset: i6
         if similar {
             let keys: Vec<i64> = stmt
                 .query_map(rusqlite::params_from_iter(qargs.iter()), |r| r.get(0))?
-                .filter_map(|r| r.ok())
-                .collect();
+            .collect::<rusqlite::Result<_>>()?;
             return Ok(json!({"total": total, "keys": keys}));
         }
         let keys: Vec<String> = stmt
             .query_map(rusqlite::params_from_iter(qargs.iter()), |r| r.get(0))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<rusqlite::Result<_>>()?;
         let mut groups = Vec::new();
         for k in keys {
             let mut gs = c.prepare(
                 "SELECT f.* FROM files f JOIN sources s ON s.id=f.source WHERE f.state='ok' AND f.parent IS NULL AND f.kind!='sidecar' AND f.full=?1 ORDER BY f.id!=f.keeper, s.position, f.rel",
             )?;
-            let items: Vec<Value> = gs.query_map([&k], file_from_row)?.filter_map(|r| r.ok()).map(|r| public(&r)).collect();
+            let items: Vec<Value> = gs.query_map([&k], file_from_row)?.map(|r| r.map(|r| public(&r))).collect::<rusqlite::Result<_>>()?;
             groups.push(json!({"key": k, "items": items}));
         }
         Ok(json!({"total": total, "groups": groups}))
@@ -823,44 +873,28 @@ pub fn groups_filtered(db: &Db, similar: bool, f: &Value, sort: &str, offset: i6
     Ok(raw)
 }
 
-pub fn cameras(db: &Db, pile: &str) -> Result<Value> {
-    let (w, args) = pile_sql(pile, &json!({}));
-    db.with(|c| {
-        let mut stmt = c.prepare(&format!(
-            "SELECT camera, COUNT(*) n FROM files WHERE {w} GROUP BY camera ORDER BY n DESC LIMIT 40"
-        ))?;
-        let rows: Vec<Value> = stmt
-            .query_map(rusqlite::params_from_iter(args.iter()), |r| {
-                Ok(json!({"camera": r.get::<_, Option<String>>(0)?, "n": r.get::<_, i64>(1)?}))
-            })?
-            .filter_map(|r| r.ok())
-            .collect();
-        Ok(json!(rows))
-    })
-}
-
 pub fn points(db: &Db, pile: &str, f: &Value, cell: f64) -> Result<Value> {
     let (w, mut args) = pile_sql(pile, f);
     let cell = cell.max(1e-5);
     args.push(rusqlite::types::Value::Real(cell * 0.7));
     args.push(rusqlite::types::Value::Real(cell));
-    db.with(|c| {
+    db.read(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT AVG(lat) lat, AVG(lon) lon, COUNT(*) n, MAX(id) id FROM files WHERE {w} AND lat IS NOT NULL GROUP BY CAST((lat+90)/? AS INT), CAST((lon+180)/? AS INT) ORDER BY n DESC LIMIT 400"
+            "SELECT AVG(lat) lat, AVG(lon) lon, COUNT(*) n, MAX(id) id, MAX(city) city, MIN(lon), MIN(lat), MAX(lon), MAX(lat) FROM files WHERE {w} AND lat IS NOT NULL GROUP BY CAST((lat+90)/? AS INT), CAST((lon+180)/? AS INT) ORDER BY n DESC LIMIT 400"
         ))?;
         let rows: Vec<Value> = stmt
             .query_map(rusqlite::params_from_iter(args.iter()), |r| {
-                Ok(json!({"lat": r.get::<_, f64>(0)?, "lon": r.get::<_, f64>(1)?, "n": r.get::<_, i64>(2)?, "id": r.get::<_, i64>(3)?}))
+                Ok(json!({"lat": r.get::<_, f64>(0)?, "lon": r.get::<_, f64>(1)?, "n": r.get::<_, i64>(2)?, "id": r.get::<_, i64>(3)?,
+                    "city": r.get::<_, Option<String>>(4)?, "box": [r.get::<_, f64>(5)?, r.get::<_, f64>(6)?, r.get::<_, f64>(7)?, r.get::<_, f64>(8)?]}))
             })?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<rusqlite::Result<_>>()?;
         Ok(json!(rows))
     })
 }
 
 pub fn extent(db: &Db, pile: &str, f: &Value) -> Result<Value> {
     let (w, args) = pile_sql(pile, f);
-    db.with(|c| {
+    db.read(|c| {
         c.query_row(
             &format!("SELECT COUNT(*) total, COUNT(lat) n, MIN(lon) west, MIN(lat) south, MAX(lon) east, MAX(lat) north FROM files WHERE {w}"),
             rusqlite::params_from_iter(args.iter()),
@@ -880,7 +914,7 @@ pub fn extent(db: &Db, pile: &str, f: &Value) -> Result<Value> {
 }
 
 pub fn storage(db: &Db) -> Result<HashMap<i64, Value>> {
-    db.with(|c| {
+    db.read(|c| {
         let mut stmt = c.prepare(&format!(
             "SELECT source, is_extra, shot, SUM(item_size) b FROM files WHERE {ITEM} GROUP BY 1,2,3"
         ))?;
@@ -920,14 +954,13 @@ fn ancestors(dir: &str) -> Vec<String> {
 }
 
 pub fn folder_matches(db: &Db) -> Result<Vec<Value>> {
-    db.with(|c| {
+    db.read(|c| {
         let mut stmt = c.prepare(&format!(
             "SELECT id, source, dir, keeper, safe_extra, item_size, decision FROM files WHERE {ITEM} AND decision IS NOT 'delete'"
         ))?;
         let rows: Vec<(i64, i64, String, Option<i64>, i64, i64, Option<String>)> = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<rusqlite::Result<_>>()?;
         let at: HashMap<i64, (i64, String)> = rows.iter().map(|r| (r.0, (r.1, r.2.clone()))).collect();
         let mut total: HashMap<(i64, String), i64> = HashMap::new();
         let mut clear: HashMap<(i64, String), i64> = HashMap::new();
@@ -974,15 +1007,12 @@ pub fn folder_matches(db: &Db) -> Result<Vec<Value>> {
 }
 
 fn folder_rows(db: &Db, source: i64, folder: &str) -> Result<Vec<FileRow>> {
-    db.with(|c| {
+    db.read(|c| {
         let mut stmt = c.prepare(&format!(
             "SELECT * FROM files WHERE {ITEM} AND source=?1 AND decision IS NOT 'delete' ORDER BY taken, id"
         ))?;
-        let rows: Vec<FileRow> = stmt
-            .query_map([source], file_from_row)?
-            .filter_map(|r| r.ok())
-            .filter(|r| drives::inside(&r.dir, folder))
-            .collect();
+        let mut rows: Vec<FileRow> = stmt.query_map([source], file_from_row)?.collect::<rusqlite::Result<_>>()?;
+        rows.retain(|r| drives::inside(&r.dir, folder));
         Ok(rows)
     })
 }
@@ -1050,9 +1080,4 @@ pub fn mark_folder(db: &Db, source: i64, folder: &str) -> Result<i64> {
         .map(|r| r.id)
         .collect();
     decide(db, &ids, Some("delete"), false)
-}
-
-#[allow(dead_code)]
-fn _media() {
-    let _ = media::PHOTO;
 }

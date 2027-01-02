@@ -4,7 +4,9 @@ use regex::Regex;
 use std::path::Path;
 use std::sync::OnceLock;
 
-pub const META: i64 = 2;
+/// Raise when more details are read, so a rescan fills them in for known files.
+/// 3: GPS hemisphere, local file times, rotated sizes, RAW and native video details.
+pub const META: i64 = 3;
 
 const SCREENS: &[(u32, u32)] = &[
     (640, 960), (640, 1136), (750, 1334), (828, 1792), (1080, 1920), (1125, 2436),
@@ -45,18 +47,18 @@ pub fn info(path: &Path, ext: &str, mtime_ns: i64) -> Info {
 }
 
 fn mtime_iso(mtime_ns: i64) -> String {
-    let secs = mtime_ns / 1_000_000_000;
+    local_iso(mtime_ns.div_euclid(1_000_000_000)).unwrap_or_else(|| "1970-01-01T00:00:00".into())
+}
+
+/// Seconds since 1970 as local wall-clock time, the way cameras write it.
+pub fn local_iso(secs: i64) -> Option<String> {
     chrono::DateTime::from_timestamp(secs, 0)
-        .map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string())
-        .unwrap_or_else(|| "1970-01-01T00:00:00".into())
+        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%dT%H:%M:%S").to_string())
 }
 
 fn photo_info(path: &Path, ext: &str) -> Info {
     let Ok(mut f) = std::fs::File::open(path) else { return Info::default() };
-    use std::io::Read;
-    let mut b = vec![0u8; 256 * 1024];
-    let n = f.read(&mut b).unwrap_or(0);
-    b.truncate(n);
+    let mut b = read_up_to(&mut f, 256 * 1024);
     let mut w = None;
     let mut h = None;
     let tiff;
@@ -67,13 +69,14 @@ fn photo_info(path: &Path, ext: &str) -> Info {
     } else {
         let mut m = find_exif(&b);
         if m.is_none() && matches!(ext, ".heic" | ".heif") {
-            let mut extra = vec![0u8; 4 * 1024 * 1024];
-            let n = f.read(&mut extra).unwrap_or(0);
-            extra.truncate(n);
-            b.extend(extra);
+            b.extend(read_up_to(&mut f, 4 * 1024 * 1024));
             m = find_exif(&b);
         }
-        tiff = m.map(|at| b[at..std::cmp::min(b.len(), at + 65536)].to_vec()).unwrap_or_default();
+        tiff = if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") {
+            b.clone() // most RAW formats are TIFF files themselves
+        } else {
+            m.map(|at| b[at..std::cmp::min(b.len(), at + 65536)].to_vec()).unwrap_or_default()
+        };
         if b.starts_with(&[0xff, 0xd8]) {
             if let Some((ww, hh)) = jpeg_size(&b) {
                 w = Some(ww as i64);
@@ -115,7 +118,15 @@ fn photo_info(path: &Path, ext: &str) -> Info {
             && !(jpeg && ex.model.is_some())
             && (ext == ".png" || ex.datetime_original.is_none())
             && matches!(ext, ".png" | ".heic" | ".jpg" | ".jpeg"));
-    let (lat, lon) = place(ex.lat, ex.lon);
+    let (lat, lon) = place(ex.lat.map(|v| if ex.south { -v } else { v }), ex.lon.map(|v| if ex.west { -v } else { v }));
+    // JPEG and PNG sizes are read above. For the rest the system decoder knows best,
+    // and it already accounts for a picture that is stored on its side.
+    let shown = if jpeg || ext == ".png" { None } else { crate::decode::shown_size(path) };
+    if let Some((ww, hh)) = shown {
+        (w, h) = (Some(ww), Some(hh));
+    } else if ex.orientation >= 5 {
+        (w, h) = (h, w);
+    }
     Info {
         width: w,
         height: h,
@@ -129,59 +140,26 @@ fn photo_info(path: &Path, ext: &str) -> Info {
 }
 
 fn video_info(path: &Path) -> Info {
-    let mut out = Info::default();
-    let ffprobe = crate::media::ffprobe_bin();
-    let Ok(r) = std::process::Command::new(ffprobe)
-        .args([
-            "-v", "error", "-show_entries",
-            "format=duration:format_tags:stream=codec_type,width,height",
-            "-of", "json",
-        ])
-        .arg(path)
-        .output()
-    else {
-        return out;
-    };
-    let d: serde_json::Value = serde_json::from_slice(&r.stdout).unwrap_or(serde_json::json!({}));
-    if let Some(streams) = d.get("streams").and_then(|s| s.as_array()) {
-        for s in streams {
-            if s.get("codec_type").and_then(|v| v.as_str()) == Some("video") {
-                if let Some(w) = s.get("width").and_then(|v| v.as_i64()) {
-                    out.width = Some(w);
-                    out.height = s.get("height").and_then(|v| v.as_i64());
-                    break;
-                }
-            }
-        }
-    }
-    if let Some(dur) = d.pointer("/format/duration").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()) {
-        out.duration = Some(dur);
-    }
-    let tags = d.pointer("/format/tags").cloned().unwrap_or(serde_json::json!({}));
-    let tag = |k: &str| {
-        tags.as_object().and_then(|m| {
-            m.iter()
-                .find(|(kk, _)| kk.eq_ignore_ascii_case(k))
-                .and_then(|(_, v)| v.as_str().map(|s| s.to_string()))
-        })
-    };
-    out.camera = tag("com.apple.quicktime.model").or_else(|| tag("model"));
-    let where_ = tag("com.apple.quicktime.location.iso6709").or_else(|| tag("location")).unwrap_or_default();
-    if let Some(caps) = Regex::new(r"([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)").unwrap().captures(&where_) {
-        let lat: f64 = caps[1].parse().unwrap_or(0.0);
-        let lon: f64 = caps[2].parse().unwrap_or(0.0);
-        let p = place(Some(lat), Some(lon));
-        out.lat = p.0;
-        out.lon = p.1;
-    }
-    if let Some(when) = tag("com.apple.quicktime.creationdate").or_else(|| tag("creation_time")) {
-        if !when.starts_with("1904") && !when.starts_with("1970") {
-            out.taken = Some(when.chars().take(19).collect());
-        }
-    }
+    let v = crate::mp4::read(path).unwrap_or_default();
+    let (lat, lon) = v.place.map(|(a, b)| place(Some(a), Some(b))).unwrap_or((None, None));
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    out.shot = shot_name().is_match(name) || tags.to_string().to_lowercase().contains("replaykit");
-    out
+    Info {
+        width: v.width,
+        height: v.height,
+        duration: v.duration,
+        taken: v.taken,
+        shot: shot_name().is_match(name) || v.replaykit,
+        camera: v.model,
+        lat,
+        lon,
+    }
+}
+
+fn read_up_to(f: &mut std::fs::File, n: u64) -> Vec<u8> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    let _ = f.take(n).read_to_end(&mut b);
+    b
 }
 
 fn place(lat: Option<f64>, lon: Option<f64>) -> (Option<f64>, Option<f64>) {
@@ -238,6 +216,9 @@ struct Tags {
     user_comment: String,
     lat: Option<f64>,
     lon: Option<f64>,
+    south: bool,
+    west: bool,
+    orientation: u16,
 }
 
 fn tiff_tags(b: &[u8]) -> Tags {
@@ -289,21 +270,15 @@ fn parse_ifd(
             5 | 10 => 8,
             _ => 1,
         };
-        let ln = sizes * count as usize;
+        let ln = (count as usize).saturating_mul(sizes);
         let at = if ln <= 4 { p + 8 } else { u32_at(p + 8).unwrap_or(0) as usize };
         if depth == 2 {
-            if tag == 1 || tag == 3 {
-                let ch = b.get(at).copied().unwrap_or(b'N') as char;
-                if tag == 1 && ch.eq_ignore_ascii_case(&'S') {
-                    if let Some(v) = out.lat {
-                        out.lat = Some(-v.abs());
-                    }
-                }
-                if tag == 3 && ch.eq_ignore_ascii_case(&'W') {
-                    if let Some(v) = out.lon {
-                        out.lon = Some(-v.abs());
-                    }
-                }
+            // The hemisphere comes before the number it applies to, so keep both
+            // and put them together once the whole block has been read.
+            if tag == 1 {
+                out.south = matches!(b.get(at), Some(b'S' | b's'));
+            } else if tag == 3 {
+                out.west = matches!(b.get(at), Some(b'W' | b'w'));
             } else if (tag == 2 || tag == 4) && typ == 5 && count == 3 {
                 if let Some(v) = dms(b, at, le) {
                     if tag == 2 {
@@ -321,13 +296,18 @@ fn parse_ifd(
             if let Some(exif) = u32_at(p + 8) {
                 parse_ifd(b, exif as usize, 1, le, u16_at, u32_at, out);
             }
+        } else if tag == 0x0112 && depth == 0 {
+            out.orientation = u16_at(p + 8).unwrap_or(1);
         } else if matches!(tag, 0x010F | 0x0110 | 0x0132 | 0x9003 | 0x9286) {
-            let end = (at + ln.min(200)).min(b.len());
+            let end = at.saturating_add(ln.min(200)).min(b.len());
             if at < b.len() {
                 let s = String::from_utf8_lossy(&b[at..end])
                     .replace('\0', "")
                     .trim()
                     .to_string();
+                if s.is_empty() {
+                    continue;
+                }
                 match tag {
                     0x010F => out.make = Some(s),
                     0x0110 => out.model = Some(s),
@@ -369,9 +349,84 @@ fn exif_date(s: &str) -> Option<String> {
 }
 
 fn find_slice(b: &[u8], pat: &[u8]) -> Option<usize> {
-    find_from(b, pat, 0)
+    memchr::memmem::find(b, pat)
 }
 
 fn find_from(b: &[u8], pat: &[u8], start: usize) -> Option<usize> {
-    b[start..].windows(pat.len()).position(|w| w == pat).map(|i| i + start)
+    memchr::memmem::find(b.get(start..)?, pat).map(|i| i + start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small EXIF block as an iPhone writes it: hemisphere first, then the degrees.
+    fn exif(lat: (u8, [u32; 3]), lon: (u8, [u32; 3]), orientation: u16) -> Vec<u8> {
+        let mut t = b"MM\0*\0\0\0\x08".to_vec();
+        let be = |v: u32| v.to_be_bytes();
+        let entry = |tag: u16, typ: u16, n: u32, val: [u8; 4]| {
+            let mut e = tag.to_be_bytes().to_vec();
+            e.extend(typ.to_be_bytes());
+            e.extend(be(n));
+            e.extend(val);
+            e
+        };
+        let gps_at = 8 + 2 + 2 * 12 + 4;
+        t.extend(2u16.to_be_bytes());
+        t.extend(entry(0x0112, 3, 1, [(orientation >> 8) as u8, orientation as u8, 0, 0]));
+        t.extend(entry(0x8825, 4, 1, be(gps_at)));
+        t.extend(be(0));
+        let vals = gps_at + 2 + 4 * 12 + 4;
+        t.extend(4u16.to_be_bytes());
+        t.extend(entry(1, 2, 2, [lat.0, 0, 0, 0]));
+        t.extend(entry(2, 5, 3, be(vals)));
+        t.extend(entry(3, 2, 2, [lon.0, 0, 0, 0]));
+        t.extend(entry(4, 5, 3, be(vals + 24)));
+        t.extend(be(0));
+        for v in lat.1.into_iter().chain(lon.1) {
+            t.extend(be(v));
+            t.extend(be(1));
+        }
+        t
+    }
+
+    #[test]
+    fn west_and_south_are_negative() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.jpg");
+        let write = |tiff: Vec<u8>| {
+            let mut b = vec![0xff, 0xd8, 0xff, 0xe1];
+            b.extend(((tiff.len() + 8) as u16).to_be_bytes());
+            b.extend(b"Exif\0\0");
+            b.extend(tiff);
+            // SOF0 with a 4000 x 3000 picture
+            b.extend([0xff, 0xc0, 0, 17, 8, 0x0b, 0xb8, 0x0f, 0xa0, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+            std::fs::write(&p, b).unwrap();
+            info(&p, ".jpg", 0)
+        };
+        let san_diego = write(exif((b'N', [32, 42, 56]), (b'W', [117, 9, 53]), 1));
+        assert_eq!((san_diego.lat, san_diego.lon), (Some(32.715556), Some(-117.164722)));
+        assert_eq!((san_diego.width, san_diego.height), (Some(4000), Some(3000)));
+        let sydney = write(exif((b'S', [33, 52, 0]), (b'E', [151, 12, 0]), 6));
+        assert!(sydney.lat.unwrap() < 0.0 && sydney.lon.unwrap() > 0.0);
+        assert_eq!((sydney.width, sydney.height), (Some(3000), Some(4000)), "portrait photos are tall");
+    }
+
+    #[test]
+    fn broken_blocks_do_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.jpg");
+        let good = exif((b'N', [1, 2, 3]), (b'W', [4, 5, 6]), 1);
+        for cut in 0..good.len() {
+            let mut b = vec![0xff, 0xd8];
+            b.extend(b"Exif\0\0");
+            b.extend(&good[..cut]);
+            std::fs::write(&p, &b).unwrap();
+            info(&p, ".jpg", 0);
+            let mut noisy = good.clone();
+            noisy[cut] = 0xff;
+            std::fs::write(&p, [&b"\xff\xd8Exif\0\0"[..], &noisy].concat()).unwrap();
+            info(&p, ".jpg", 0);
+        }
+    }
 }

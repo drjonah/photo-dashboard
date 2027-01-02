@@ -1,4 +1,4 @@
-//! Known extensions, ffmpeg sidecar lookup, and photo/video classification.
+//! Known extensions, ffmpeg lookup, and photo/video classification.
 
 use std::path::{Path, PathBuf};
 
@@ -27,10 +27,6 @@ pub fn ffmpeg_bin() -> PathBuf {
     sidecar("ffmpeg")
 }
 
-pub fn ffprobe_bin() -> PathBuf {
-    sidecar("ffprobe")
-}
-
 fn sidecar(name: &str) -> PathBuf {
     if let Ok(p) = std::env::var(format!("LUMEN_{}", name.to_uppercase())) {
         return PathBuf::from(p);
@@ -53,6 +49,13 @@ fn sidecar(name: &str) -> PathBuf {
             if res.exists() {
                 return res;
             }
+        }
+    }
+    // An app opened from Finder doesn't get the shell's PATH.
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        let cand = Path::new(dir).join(name);
+        if cand.exists() {
+            return cand;
         }
     }
     PathBuf::from(name)

@@ -17,11 +17,12 @@ pub fn quick_hash(path: &Path, size: u64) -> Result<String> {
     let mut offsets = vec![0u64, size.saturating_div(2).saturating_sub(CHUNK / 2), size.saturating_sub(CHUNK)];
     offsets.sort_unstable();
     offsets.dedup();
-    let mut buf = vec![0u8; CHUNK as usize];
+    let mut buf = Vec::with_capacity(CHUNK as usize);
     for off in offsets {
         f.seek(SeekFrom::Start(off))?;
-        let n = f.read(&mut buf)?;
-        h.update(&buf[..n]);
+        buf.clear();
+        (&f).take(CHUNK).read_to_end(&mut buf)?;
+        h.update(&buf);
     }
     Ok(hex::encode(h.finalize()))
 }

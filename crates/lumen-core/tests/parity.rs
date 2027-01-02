@@ -21,28 +21,6 @@ fn rust_and_python_agree_on_duplicates_and_screenshots() {
     put(&b.join("copy.jpg"), b"identical-bytes-for-parity");
     put(&a.join("only.jpg"), b"unique");
 
-    let py_home = tmp.path().join("py-home");
-    let script = format!(
-        r#"
-import os, sys
-sys.path.insert(0, {root:?})
-os.environ['PHOTO_CLEANUP_HOME'] = {home:?}
-from photocleanup.server import App
-app = App({home:?})
-for p in ({a:?}, {b:?}):
-    sid = app.add_drive(p)['id']
-    app.scan(sid)
-    while sid in app.scanner.jobs:
-        pass
-rows = [dict(r) for r in app.db.all('SELECT name, copies, is_extra, shot FROM files WHERE parent IS NULL ORDER BY name, source')]
-import json
-print(json.dumps(rows))
-"#,
-        root = std::env::current_dir().unwrap().parent().and_then(|p| p.parent()).unwrap_or(Path::new(".")).join(""),
-        home = py_home,
-        a = a,
-        b = b,
-    );
     // The crate lives at crates/lumen-core; repo root is two levels up from CARGO_MANIFEST_DIR.
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let py_home = tmp.path().join("py-home");
@@ -94,5 +72,4 @@ print(json.dumps(rows))
         Ok(rows)
     }).unwrap();
     assert_eq!(py, serde_json::Value::Array(rs));
-    let _ = script;
 }

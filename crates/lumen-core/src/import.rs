@@ -1,61 +1,74 @@
-//! First-run import of the Python index so nothing is lost.
+//! First-run import of the older Photo Cleanup app's index, so drives, choices, history,
+//! favorites and albums carry over. The old index is only read.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::db::{python_home, Db};
-use crate::error::Result;
+use crate::error::{Error, Result};
 
+const TABLES: &[&str] = &[
+    "sources", "files", "rules", "keepers", "similar_keepers", "history", "trash", "log", "settings", "vision",
+    "places", "favorites", "albums", "album_items", "events", "event_items",
+];
+
+fn columns(c: &Connection, schema: &str, table: &str) -> Result<Vec<String>> {
+    let mut stmt = c.prepare(&format!("PRAGMA {schema}.table_info({table})"))?;
+    let rows = stmt.query_map([], |r| r.get(1))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Everything is copied, or nothing is. Returns whether there was anything to import.
 pub fn import_python_index(db: &Db, from: Option<&Path>) -> Result<bool> {
-    let src_home = from.map(Path::to_path_buf).unwrap_or_else(python_home);
-    let src_db = src_home.join("library.db");
-    if !src_db.exists() {
+    let home = from.map(Path::to_path_buf).unwrap_or_else(python_home);
+    let index = home.join("library.db");
+    if !index.is_file() {
         return Ok(false);
     }
-    let already: i64 = db.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM sources", [], |r| r.get(0))?))?;
-    if already > 0 {
+    let used: i64 = db.with(|c| Ok(c.query_row("SELECT (SELECT COUNT(*) FROM sources) + (SELECT COUNT(*) FROM settings WHERE key='imported')", [], |r| r.get(0))?))?;
+    if used > 0 {
         return Ok(false);
     }
-    let src = Connection::open(&src_db)?;
-    db.with(|dst| {
-        dst.execute("ATTACH DATABASE ?1 AS py", [src_db.to_string_lossy().as_ref()])?;
-        for table in [
-            "sources", "files", "rules", "keepers", "similar_keepers", "history", "trash", "log",
-            "settings", "vision", "places", "clip", "favorites", "albums", "album_items", "events", "event_items",
-        ] {
-            let exists: i64 = src.query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
-                [table],
-                |r| r.get(0),
-            )?;
-            if exists == 0 {
-                continue;
-            }
-            let _ = dst.execute(&format!("INSERT OR IGNORE INTO {table} SELECT * FROM py.{table}"), []);
-        }
-        let fts: i64 = src.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE name='smart_fts'",
-            [],
-            |r| r.get(0),
-        )?;
-        if fts > 0 {
-            let _ = dst.execute("INSERT INTO smart_fts(rowid,name,camera,taken,place,labels,ocr) SELECT rowid,name,camera,taken,place,labels,ocr FROM py.smart_fts", []);
-        }
-        dst.execute("DETACH DATABASE py", [])?;
+    // Check it can be read before touching the new index.
+    let old = Connection::open_with_flags(&index, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    old.query_row("SELECT COUNT(*) FROM files", [], |r| r.get::<_, i64>(0))
+        .map_err(|e| Error::msg(format!("The Photo Cleanup library couldn't be read: {e}")))?;
+    drop(old);
+    db.with(|c| {
+        c.execute("ATTACH DATABASE ?1 AS py", [index.to_string_lossy().as_ref()])?;
         Ok(())
     })?;
-    // Copy kept thumbnails so unplugged drives stay browsable.
-    let src_thumbs = src_home.join("thumbs");
-    let dst_thumbs = db.home.join("thumbs");
-    if src_thumbs.is_dir() {
-        std::fs::create_dir_all(&dst_thumbs)?;
-        if let Ok(rd) = std::fs::read_dir(&src_thumbs) {
-            for e in rd.flatten() {
-                let dest = dst_thumbs.join(e.file_name());
-                if !dest.exists() {
-                    let _ = std::fs::copy(e.path(), dest);
-                }
+    let copied = db.tx(|c| {
+        for table in TABLES {
+            // The two apps added columns at different times, so match them by name.
+            let old: HashSet<String> = columns(c, "py", table)?.into_iter().collect();
+            let both: Vec<String> = columns(c, "main", table)?.into_iter().filter(|n| old.contains(n)).collect();
+            if both.is_empty() {
+                continue;
             }
+            let names = both.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(",");
+            c.execute(&format!("INSERT INTO main.{table}({names}) SELECT {names} FROM py.{table}"), [])?;
+        }
+        c.execute(
+            "INSERT INTO smart_fts(rowid, name, camera, taken, place, labels, ocr)
+             SELECT id, name, ifnull(camera,''), ifnull(taken,''), trim(ifnull(city,'')||' '||ifnull(region,'')||' '||ifnull(country,'')),
+                    ifnull(labels,''), ifnull(ocr,'') FROM main.files WHERE parent IS NULL",
+            [],
+        )?;
+        c.execute("DELETE FROM settings WHERE key='events_sig'", [])?;
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('imported','1')", [])?;
+        Ok(())
+    });
+    db.with(|c| Ok(c.execute_batch("DETACH DATABASE py")?))?;
+    copied?;
+    // Kept thumbnails, so unplugged drives stay browsable. They are made again if missing.
+    let to = db.home.join("thumbs");
+    std::fs::create_dir_all(&to)?;
+    for e in std::fs::read_dir(home.join("thumbs")).into_iter().flatten().flatten() {
+        let dest = to.join(e.file_name());
+        if !dest.exists() {
+            let _ = std::fs::copy(e.path(), dest);
         }
     }
     db.bump();

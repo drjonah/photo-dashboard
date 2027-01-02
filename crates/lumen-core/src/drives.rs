@@ -79,7 +79,40 @@ fn is_mount(path: &Path) -> bool {
     }
 }
 
+/// The drive's own ID. Asking the system starts a program, so the answer is kept for as long as
+/// the same file system stays mounted there.
 fn volume_id(mount: &Path) -> String {
+    static KNOWN: Mutex<Option<HashMap<(PathBuf, String), String>>> = Mutex::new(None);
+    let Some(stamp) = mount_stamp(mount) else { return read_volume_id(mount).0 };
+    let key = (mount.to_path_buf(), stamp);
+    if let Some(id) = KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) {
+        return id.clone();
+    }
+    let (id, sure) = read_volume_id(mount);
+    if sure {
+        KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, id.clone());
+    }
+    id
+}
+
+/// Changes whenever a different file system is mounted at the same place.
+fn mount_stamp(mount: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(mount).ok()?;
+        let made = m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        Some(format!("{}:{}:{:?}:{:?}", m.dev(), m.ino(), made, usage(mount).map(|u| u.0)))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mount;
+        None
+    }
+}
+
+/// The ID, and whether it is the real one rather than a stand-in.
+fn read_volume_id(mount: &Path) -> (String, bool) {
     #[cfg(target_os = "macos")]
     {
         if let Ok(out) = std::process::Command::new("diskutil")
@@ -88,7 +121,7 @@ fn volume_id(mount: &Path) -> String {
             .output()
         {
             if let Some(uuid) = plist_uuid(&out.stdout) {
-                return uuid;
+                return (uuid, true);
             }
         }
     }
@@ -97,7 +130,7 @@ fn volume_id(mount: &Path) -> String {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| mount.display().to_string());
     let blocks = usage(mount).map(|(t, _)| t).unwrap_or(0);
-    format!("name:{name}:{blocks}")
+    (format!("name:{name}:{blocks}"), false)
 }
 
 fn plist_uuid(bytes: &[u8]) -> Option<String> {
@@ -245,8 +278,4 @@ pub fn overlaps(av: &str, ar: &str, bv: &str, br: &str) -> bool {
     let x = ar.to_lowercase();
     let y = br.to_lowercase();
     inside(&x, &y) || inside(&y, &x)
-}
-
-pub fn source_root(volume: &str, rel: &str) -> Option<PathBuf> {
-    root(volume, rel, false)
 }

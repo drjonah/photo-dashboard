@@ -2,14 +2,12 @@
 //! groups match: Hamming <= 10 and mean RGB difference <= 48.
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::OnceLock;
-
-use crate::media::{ffmpeg_bin};
 
 const N: usize = 32;
 const K: usize = 8;
 pub const SIMILAR: u32 = 10;
+const COLOR: i32 = 48;
 
 fn cos_table() -> &'static [[f64; N]; N] {
     static T: OnceLock<[[f64; N]; N]> = OnceLock::new();
@@ -35,39 +33,6 @@ fn dct(vec: &[f64]) -> [f64; N] {
         out[k] = s;
     }
     out
-}
-
-pub fn rgb32(path: &Path, ext: &str) -> Option<Vec<u8>> {
-    if !matches!(ext, ".heic" | ".heif" | ".dng" | ".cr2" | ".cr3" | ".nef" | ".arw" | ".raf" | ".orf" | ".rw2") {
-        if let Some(pix) = ffmpeg_rgb(path) {
-            return Some(pix);
-        }
-    }
-    // ImageIO / fallback decode, then scale with ffmpeg via a temp jpeg if needed.
-    if let Some(rgb) = crate::decode::decode_rgb(path, 64) {
-        return scale_area(&rgb.pixels, rgb.width, rgb.height, N, N);
-    }
-    None
-}
-
-fn ffmpeg_rgb(path: &Path) -> Option<Vec<u8>> {
-    let out = Command::new(ffmpeg_bin())
-        .args([
-            "-v", "error", "-i",
-        ])
-        .arg(path)
-        .args([
-            "-vf",
-            &format!("scale={N}:{N}:flags=area,format=rgb24"),
-            "-frames:v", "1", "-f", "rawvideo", "-",
-        ])
-        .output()
-        .ok()?;
-    if out.stdout.len() == N * N * 3 {
-        Some(out.stdout)
-    } else {
-        None
-    }
 }
 
 fn scale_area(src: &[u8], sw: u32, sh: u32, dw: usize, dh: usize) -> Option<Vec<u8>> {
@@ -101,8 +66,16 @@ fn scale_area(src: &[u8], sw: u32, sh: u32, dw: usize, dh: usize) -> Option<Vec<
     Some(out)
 }
 
-pub fn phash(path: &Path, ext: &str) -> Option<String> {
-    let rgb = rgb32(path, ext)?;
+/// Every format goes through the same decoder at the same size, so a HEIC and a JPEG of the
+/// same photo come out alike.
+pub const DECODE: u32 = 480;
+
+pub fn phash(path: &Path) -> Option<String> {
+    of(&crate::decode::decode_rgb(path, DECODE)?)
+}
+
+pub fn of(img: &crate::decode::RgbImage) -> Option<String> {
+    let rgb = scale_area(&img.pixels, img.width, img.height, N, N)?;
     let pix: Vec<f64> = (0..N * N)
         .map(|i| {
             let o = i * 3;
@@ -135,42 +108,133 @@ pub fn phash(path: &Path, ext: &str) -> Option<String> {
     Some(format!("{bits:016x}{mean}"))
 }
 
-pub fn hamming(a: &str, b: &str) -> u32 {
-    if a.len() < 16 || b.len() < 16 {
-        return 64;
-    }
-    let xa = u64::from_str_radix(&a[..16], 16).unwrap_or(0);
-    let xb = u64::from_str_radix(&b[..16], 16).unwrap_or(0);
-    (xa ^ xb).count_ones()
+/// The average colour stored in a fingerprint, shown while the real picture loads.
+pub fn color_of(phash: &str) -> Option<String> {
+    Some(format!("#{}", phash.get(16..22)?))
 }
 
-pub fn alike(a: &str, b: &str) -> bool {
-    if hamming(a, b) > SIMILAR {
-        return false;
-    }
-    if a.len() < 22 || b.len() < 22 {
-        return true;
-    }
-    let mut diff = 0i32;
-    for i in [0, 2, 4] {
-        let va = i32::from_str_radix(&a[16 + i..18 + i], 16).unwrap_or(0);
-        let vb = i32::from_str_radix(&b[16 + i..18 + i], 16).unwrap_or(0);
-        diff += (va - vb).abs();
-    }
-    diff <= 48
+/// A fingerprint ready for comparing millions of pairs.
+#[derive(Clone, Copy)]
+pub struct Print {
+    pub id: i64,
+    bits: u64,
+    rgb: Option<[i32; 3]>,
 }
 
-pub fn mean_color(path: &Path) -> Option<String> {
-    let rgb = crate::decode::decode_rgb(path, 32)?;
-    if rgb.pixels.is_empty() {
-        return None;
+impl Print {
+    pub fn parse(id: i64, s: &str) -> Option<Print> {
+        let bits = u64::from_str_radix(s.get(..16)?, 16).ok()?;
+        let byte = |i: usize| i32::from_str_radix(s.get(i..i + 2)?, 16).ok();
+        let rgb = (|| Some([byte(16)?, byte(18)?, byte(20)?]))();
+        Some(Print { id, bits, rgb })
     }
-    let n = (rgb.pixels.len() / 3) as u32;
-    let mut acc = [0u32; 3];
-    for px in rgb.pixels.chunks(3) {
-        acc[0] += px[0] as u32;
-        acc[1] += px[1] as u32;
-        acc[2] += px[2] as u32;
+
+    fn light(&self) -> i32 {
+        self.rgb.map_or(0, |c| c.iter().sum())
     }
-    Some(format!("#{:02x}{:02x}{:02x}", acc[0] / n, acc[1] / n, acc[2] / n))
+
+    pub fn alike(&self, o: &Print) -> bool {
+        if (self.bits ^ o.bits).count_ones() > SIMILAR {
+            return false;
+        }
+        match (self.rgb, o.rgb) {
+            (Some(a), Some(b)) => (0..3).map(|i| (a[i] - b[i]).abs()).sum::<i32>() <= COLOR,
+            _ => true,
+        }
+    }
+}
+
+/// Groups of two or more pictures that look alike.
+///
+/// Everything in a group looks like its first picture. Joining any chain of lookalikes would
+/// let a large library run together into one huge group of unrelated photos.
+pub fn groups(mut prints: Vec<Print>) -> Vec<Vec<i64>> {
+    use rayon::prelude::*;
+    // Two alike pictures differ by at most COLOR in total brightness, so after sorting by
+    // brightness only a narrow window has to be compared.
+    prints.sort_by_key(|p| (p.light(), p.id));
+    let known = prints.iter().all(|p| p.rgb.is_some());
+    let pairs: Vec<(u32, u32)> = (0..prints.len())
+        .into_par_iter()
+        .flat_map_iter(|i| {
+            let a = prints[i];
+            let prints = &prints;
+            (i + 1..prints.len())
+                .take_while(move |&j| !known || prints[j].light() - a.light() <= COLOR)
+                .filter(move |&j| a.alike(&prints[j]))
+                .map(move |j| (i as u32, j as u32))
+        })
+        .collect();
+    let mut near: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for (a, b) in pairs {
+        near.entry(a).or_default().push(b);
+        near.entry(b).or_default().push(a);
+    }
+    // Start from the picture with the most lookalikes, so groups form around their centre.
+    let mut order: Vec<u32> = near.keys().copied().collect();
+    order.sort_by_key(|i| (std::cmp::Reverse(near[i].len()), prints[*i as usize].id));
+    let mut taken = vec![false; prints.len()];
+    let mut out = Vec::new();
+    for i in order {
+        if taken[i as usize] {
+            continue;
+        }
+        let mut group = vec![i];
+        group.extend(near[&i].iter().copied().filter(|j| !taken[*j as usize]));
+        if group.len() < 2 {
+            continue;
+        }
+        for j in &group {
+            taken[*j as usize] = true;
+        }
+        let mut ids: Vec<i64> = group.iter().map(|j| prints[*j as usize].id).collect();
+        ids.sort_unstable();
+        out.push(ids);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn print(id: i64, bits: u64, rgb: &str) -> Print {
+        Print::parse(id, &format!("{bits:016x}{rgb}")).unwrap()
+    }
+
+    #[test]
+    fn a_chain_of_lookalikes_is_not_one_group() {
+        // Each is 8 bits from the next, so the ends are far apart.
+        let chain: Vec<Print> = (0..6).map(|i| print(i, (1u64 << (i * 8)) - 1, "808080")).collect();
+        let got = groups(chain.clone());
+        assert!(got.iter().all(|g| g.len() <= 3), "{got:?}");
+        for g in &got {
+            let centre = g.iter().any(|a| g.iter().all(|b| a == b || chain[*a as usize].alike(&chain[*b as usize])));
+            assert!(centre);
+        }
+    }
+
+    #[test]
+    fn same_shape_in_another_colour_is_not_alike() {
+        assert!(groups(vec![print(1, 5, "ff0000"), print(2, 5, "0000ff")]).is_empty());
+        assert_eq!(groups(vec![print(1, 5, "ff0000"), print(2, 4, "f80402")]), vec![vec![1, 2]]);
+    }
+
+    #[test]
+    fn a_large_library_is_grouped_quickly() {
+        let mut x = 88172645463325252u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut all: Vec<Print> = (0..40_000)
+            .map(|i| print(i, next(), &format!("{:06x}", next() & 0xffffff)))
+            .collect();
+        all.push(Print { id: 90_000, ..all[123] });
+        let t = std::time::Instant::now();
+        assert!(groups(all).contains(&vec![123, 90_000]));
+        assert!(t.elapsed().as_secs() < 20, "took {:?}", t.elapsed());
+    }
 }

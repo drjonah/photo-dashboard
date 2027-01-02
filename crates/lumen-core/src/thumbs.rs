@@ -4,13 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::decode::{decode_rgb, write_jpeg};
-use crate::media::{ffmpeg_bin, kind_of};
+use crate::decode::{decode_rgb, video_frame, write_jpeg};
 
 pub struct Thumbs {
     pub dir: PathBuf,
     pub cap: u64,
     made: AtomicU64,
+    slots: Slots,
 }
 
 impl Thumbs {
@@ -20,12 +20,13 @@ impl Thumbs {
         let cap = std::env::var("LUMEN_THUMB_CAP")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(1_000_000_000)
+            .unwrap_or(3_000_000_000)
             .max(10_000_000);
         Self {
             dir,
             cap,
             made: AtomicU64::new(0),
+            slots: Slots::new(6),
         }
     }
 
@@ -55,22 +56,36 @@ impl Thumbs {
         if let Some(p) = self.cached(key, px) {
             return Some(p);
         }
+        if key.is_empty() {
+            return None;
+        }
+        // Only a few are decoded at a time so scrolling can't fill memory.
+        let _slot = self.slots.take();
+        if let Some(p) = self.cached(key, px) {
+            return Some(p);
+        }
         let out = self.path_for(key, px);
-        if kind == "video" {
-            video_thumb(path, &out, px)?;
-        } else if let Some(img) = decode_rgb(path, px) {
-            write_jpeg(&out, &img, 75).ok()?;
-        } else {
-            return self.cached(key, 480);
-        }
-        let n = self.made.fetch_add(1, Ordering::Relaxed);
-        if n % 200 == 0 {
-            self.prune(None);
-        }
+        let img = if kind == "video" { video_frame(path, px) } else { decode_rgb(path, px) };
+        let Some(img) = img else { return self.cached(key, 480) };
+        write_jpeg(&out, &img, if px > 1000 { 88 } else { 80 }).ok()?;
+        self.count();
         if out.exists() {
             Some(out)
         } else {
             None
+        }
+    }
+
+    /// Save a picture that was decoded for another reason as the 480 px thumbnail.
+    pub fn keep(&self, key: &str, img: &crate::decode::RgbImage) {
+        if !self.have(key, 480) && !key.is_empty() && write_jpeg(&self.path_for(key, 480), img, 80).is_ok() {
+            self.count();
+        }
+    }
+
+    fn count(&self) {
+        if self.made.fetch_add(1, Ordering::Relaxed) % 200 == 0 {
+            self.prune(None);
         }
     }
 
@@ -86,12 +101,11 @@ impl Thumbs {
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             let (key, px) = stem.rsplit_once('-').unwrap_or((stem, "480"));
             let px: u32 = px.parse().unwrap_or(480);
-            let orphan = keep.map(|k| !k.contains(key)).unwrap_or(false);
-            files.push((orphan, px >= 2048, st.modified().ok(), st.len(), p));
+            let orphan = keep.is_some_and(|k| !k.contains(key));
+            files.push((orphan, px > 1000, st.modified().ok(), st.len(), p));
         }
         let mut total: u64 = files.iter().map(|f| f.3).sum();
-        files.sort_by(|a, b| (!a.0, !a.1, a.2).cmp(&(!b.0, !b.1, b.2)));
-        // orphans first, then previews, then LRU — invert because we sorted with false first
+        // Orphans first, then large previews, then whatever was used longest ago.
         files.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
         for (_, _, _, size, p) in files {
             if total <= self.cap {
@@ -103,41 +117,38 @@ impl Thumbs {
     }
 }
 
-fn video_thumb(path: &Path, out: &Path, px: u32) -> Option<()> {
-    let tmp = out.with_extension("tmp.jpg");
-    for t in ["0.5", "0"] {
-        let _ = std::process::Command::new(ffmpeg_bin())
-            .args(["-v", "error", "-y", "-ss", t, "-i"])
-            .arg(path)
-            .args([
-                "-frames:v", "1",
-                "-vf",
-                &format!("scale='min({px},iw)':'min({px},ih)':force_original_aspect_ratio=decrease"),
-                "-q:v", "4",
-            ])
-            .arg(&tmp)
-            .output();
-        if tmp.exists() && tmp.metadata().map(|m| m.len() > 0).unwrap_or(false) {
-            let _ = std::fs::rename(&tmp, out);
-            return Some(());
-        }
-    }
-    let _ = std::fs::remove_file(&tmp);
-    None
-}
-
 fn filetime_touch(p: &Path) -> std::io::Result<()> {
     let now = std::time::SystemTime::now();
     let f = std::fs::File::open(p)?;
     f.set_modified(now)
 }
 
-pub fn placeholder_of(path: &Path, ext: &str) -> Option<String> {
-    let _ = ext;
-    crate::phash::mean_color(path)
+/// A few at a time.
+struct Slots {
+    free: parking_lot::Mutex<usize>,
+    freed: parking_lot::Condvar,
 }
 
-#[allow(dead_code)]
-fn _kind(ext: &str) -> &'static str {
-    kind_of(ext)
+struct Slot<'a>(&'a Slots);
+
+impl Slots {
+    fn new(n: usize) -> Self {
+        Self { free: parking_lot::Mutex::new(n), freed: parking_lot::Condvar::new() }
+    }
+
+    fn take(&self) -> Slot<'_> {
+        let mut free = self.free.lock();
+        while *free == 0 {
+            self.freed.wait(&mut free);
+        }
+        *free -= 1;
+        Slot(self)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.free.lock() += 1;
+        self.0.freed.notify_one();
+    }
 }

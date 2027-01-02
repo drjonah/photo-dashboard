@@ -3,7 +3,6 @@
 
 pub mod albums;
 pub mod browse;
-pub mod clip;
 pub mod db;
 pub mod decode;
 pub mod drives;
@@ -16,15 +15,14 @@ pub mod hash;
 pub mod import;
 pub mod indexer;
 pub mod library;
-pub mod llm;
 pub mod media;
 pub mod mover;
+pub mod mp4;
 pub mod phash;
 pub mod places;
 pub mod sample;
 pub mod scanner;
 pub mod search;
-pub mod smartsearch;
 pub mod thumbs;
 pub mod vision;
 

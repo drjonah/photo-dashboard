@@ -1,5 +1,6 @@
-//! Decode photos to RGB. macOS uses ImageIO; elsewhere the `image` crate,
-//! with a compile-time HEIC fallback behind the `heif` feature.
+//! Decode photos and video frames to RGB. macOS uses ImageIO and AVFoundation, so HEIC, RAW
+//! and HEVC work without extra tools. Elsewhere the `image` crate reads the common formats.
+//! Everything here only reads the original file.
 
 use std::path::Path;
 
@@ -9,119 +10,175 @@ pub struct RgbImage {
     pub pixels: Vec<u8>,
 }
 
+/// The picture at most `max_px` on its long side, turned the way it is meant to be seen.
 pub fn decode_rgb(path: &Path, max_px: u32) -> Option<RgbImage> {
     #[cfg(target_os = "macos")]
     {
-        if let Some(img) = decode_imageio(path, max_px) {
-            return Some(img);
-        }
-    }
-    #[cfg(windows)]
-    {
-        if let Some(img) = decode_wic(path, max_px) {
+        if let Some(img) = objc2::rc::autoreleasepool(|_| mac::to_rgb(&*mac::photo(path, max_px)?)) {
             return Some(img);
         }
     }
     decode_image_crate(path, max_px)
 }
 
+/// A frame from near the start of a video.
+pub fn video_frame(path: &Path, max_px: u32) -> Option<RgbImage> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(img) = objc2::rc::autoreleasepool(|_| mac::to_rgb(&*mac::frame(path, max_px)?)) {
+            return Some(img);
+        }
+    }
+    ffmpeg_frame(path, max_px)
+}
+
+/// Width and height as shown, after rotation. Reads only the file header.
+pub fn shown_size(path: &Path) -> Option<(i64, i64)> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(size) = objc2::rc::autoreleasepool(|_| mac::shown_size(path)) {
+            return Some(size);
+        }
+    }
+    image::image_dimensions(path).ok().map(|(w, h)| (w as i64, h as i64))
+}
+
 fn decode_image_crate(path: &Path, max_px: u32) -> Option<RgbImage> {
     let img = image::open(path).ok()?;
-    let img = if max_px > 0 {
-        img.thumbnail(max_px, max_px)
-    } else {
-        img
-    };
+    let img = if max_px > 0 { img.thumbnail(max_px, max_px) } else { img };
     let rgb = img.to_rgb8();
-    Some(RgbImage {
-        width: rgb.width(),
-        height: rgb.height(),
-        pixels: rgb.into_raw(),
-    })
+    Some(RgbImage { width: rgb.width(), height: rgb.height(), pixels: rgb.into_raw() })
 }
 
+/// For video formats the system can't open. Uses ffmpeg only if it is installed.
+fn ffmpeg_frame(path: &Path, max_px: u32) -> Option<RgbImage> {
+    for at in ["0.5", "0"] {
+        let out = std::process::Command::new(crate::media::ffmpeg_bin())
+            .args(["-v", "error", "-ss", at, "-i"])
+            .arg(path)
+            .args(["-frames:v", "1", "-vf"])
+            .arg(format!("scale='min({max_px},iw)':'min({max_px},ih)':force_original_aspect_ratio=decrease"))
+            .args(["-f", "image2pipe", "-c:v", "png", "-"])
+            .output()
+            .ok()?;
+        if let Ok(img) = image::load_from_memory(&out.stdout) {
+            let rgb = img.to_rgb8();
+            return Some(RgbImage { width: rgb.width(), height: rgb.height(), pixels: rgb.into_raw() });
+        }
+    }
+    None
+}
+
+/// Write to a temporary name first, so a half-written picture is never shown or kept.
 pub fn write_jpeg(path: &Path, img: &RgbImage, quality: u8) -> std::io::Result<()> {
-    let buf = image::RgbImage::from_raw(img.width, img.height, img.pixels.clone())
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "rgb"))?;
-    let mut out = std::fs::File::create(path)?;
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
-    enc.encode(buf.as_raw(), buf.width(), buf.height(), image::ExtendedColorType::Rgb8)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
-    Ok(())
+    use std::io::{Error, ErrorKind, Write};
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
+    let result = (|| {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+            .encode(&img.pixels, img.width, img.height, image::ExtendedColorType::Rgb8)
+            .map_err(|e| Error::new(ErrorKind::Other, e))?;
+        out.flush()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(target_os = "macos")]
-fn decode_imageio(path: &Path, max_px: u32) -> Option<RgbImage> {
-    use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFURL, CFURLPathStyle, CGPoint, CGRect, CGSize};
-    use objc2_core_graphics::{
-        CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
+pub mod mac {
+    use super::RgbImage;
+    use objc2::AllocAnyThread;
+    use objc2_av_foundation::{AVAssetImageGenerator, AVURLAsset};
+    use objc2_core_foundation::{
+        CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURLPathStyle, CGPoint, CGRect, CGSize, CFURL,
     };
-    use objc2_image_io::CGImageSource;
-    use std::ffi::CString;
-
-    let c = CString::new(path.to_str()?).ok()?;
-    let url = unsafe { CFURL::with_file_system_path(None, Some(&cf_string(path.to_str()?)), CFURLPathStyle::CFURLPOSIXPathStyle, false)? };
-    let _ = c;
-    let source = unsafe { CGImageSource::with_url(&url, None) }?;
-    let max = CFNumber::new_i32(max_px.max(1) as i32);
-    let yes = CFBoolean::new(true);
-    let keys: [&CFString; 3] = unsafe {
-        [
-            objc2_image_io::kCGImageSourceCreateThumbnailFromImageAlways,
-            objc2_image_io::kCGImageSourceThumbnailMaxPixelSize,
-            objc2_image_io::kCGImageSourceCreateThumbnailWithTransform,
-        ]
+    use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo};
+    use objc2_core_media::CMTime;
+    use objc2_foundation::{NSString, NSURL};
+    use objc2_image_io::{
+        kCGImagePropertyOrientation, kCGImagePropertyPixelHeight, kCGImagePropertyPixelWidth,
+        kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform,
+        kCGImageSourceThumbnailMaxPixelSize, CGImageSource,
     };
-    let values: [&objc2_core_foundation::CFType; 3] = [yes.as_ref(), max.as_ref(), yes.as_ref()];
-    let options = CFDictionary::from_slices(&keys, &values);
-    let image = unsafe { source.thumbnail_at_index(0, Some(options.as_opaque())) }
-        .or_else(|| unsafe { source.image_at_index(0, None) })?;
-    let width = CGImage::width(Some(&image));
-    let height = CGImage::height(Some(&image));
-    if width == 0 || height == 0 {
-        return None;
+    use std::path::Path;
+
+    fn source(path: &Path) -> Option<CFRetained<CGImageSource>> {
+        let text = CFString::from_str(path.to_str()?);
+        let url = CFURL::with_file_system_path(None, Some(&text), CFURLPathStyle::CFURLPOSIXPathStyle, false)?;
+        unsafe { CGImageSource::with_url(&url, None) }
     }
-    let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))?;
-    let mut rgba = vec![0u8; width * height * 4];
-    let ctx = unsafe {
-        CGBitmapContextCreate(
-            rgba.as_mut_ptr().cast(),
-            width,
-            height,
-            8,
-            width * 4,
-            Some(&space),
-            CGImageAlphaInfo::NoneSkipLast.0,
-        )
-    }?;
-    let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64));
-    CGContext::draw_image(Some(&ctx), rect, Some(&image));
-    let mut pixels = Vec::with_capacity(width * height * 3);
-    for px in rgba.chunks(4) {
-        pixels.extend_from_slice(&px[..3]);
+
+    pub fn photo(path: &Path, max_px: u32) -> Option<CFRetained<CGImage>> {
+        let source = source(path)?;
+        let max = CFNumber::new_i32(max_px.max(1) as i32);
+        let yes = CFBoolean::new(true);
+        let keys: [&CFString; 3] = unsafe {
+            [
+                kCGImageSourceCreateThumbnailFromImageAlways,
+                kCGImageSourceThumbnailMaxPixelSize,
+                kCGImageSourceCreateThumbnailWithTransform,
+            ]
+        };
+        let values: [&CFType; 3] = [yes.as_ref(), max.as_ref(), yes.as_ref()];
+        let options = CFDictionary::from_slices(&keys, &values);
+        unsafe { source.thumbnail_at_index(0, Some(options.as_opaque())) }
     }
-    let _ = CFRetained::<CGImage>::into_raw;
-    Some(RgbImage {
-        width: width as u32,
-        height: height as u32,
-        pixels,
-    })
-}
 
-#[cfg(target_os = "macos")]
-fn cf_string(s: &str) -> objc2_core_foundation::CFRetained<objc2_core_foundation::CFString> {
-    objc2_core_foundation::CFString::from_str(s)
-}
+    pub fn shown_size(path: &Path) -> Option<(i64, i64)> {
+        let source = source(path)?;
+        let props = unsafe { source.properties_at_index(0, None) }?;
+        let props: &CFDictionary<CFString, CFType> = unsafe { props.cast_unchecked() };
+        let number = |key: &CFString| props.get(key)?.downcast_ref::<CFNumber>()?.as_i64();
+        let (w, h) = unsafe { (number(kCGImagePropertyPixelWidth)?, number(kCGImagePropertyPixelHeight)?) };
+        let turned = unsafe { number(kCGImagePropertyOrientation) }.unwrap_or(1) >= 5;
+        Some(if turned { (h, w) } else { (w, h) })
+    }
 
-#[cfg(windows)]
-fn decode_wic(path: &Path, max_px: u32) -> Option<RgbImage> {
-    // WIC path is compiled on Windows; the image crate covers JPEG/PNG/GIF/WebP
-    // until a full IWICImagingFactory decode is wired. HEIC uses the heif feature.
-    let _ = (path, max_px);
-    None
-}
+    pub fn frame(path: &Path, max_px: u32) -> Option<CFRetained<CGImage>> {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+        unsafe {
+            let asset = AVURLAsset::initWithURL_options(AVURLAsset::alloc(), &url, None);
+            let gen = AVAssetImageGenerator::initWithAsset(AVAssetImageGenerator::alloc(), &asset);
+            gen.setAppliesPreferredTrackTransform(true);
+            gen.setMaximumSize(CGSize::new(max_px as f64, max_px as f64));
+            for at in [0.5, 0.0] {
+                #[allow(deprecated)] // the replacement is callback based; this already runs off the main thread
+                let got = gen.copyCGImageAtTime_actualTime_error(CMTime::with_seconds(at, 600), std::ptr::null_mut());
+                if let Ok(img) = got {
+                    return Some(img.into());
+                }
+            }
+        }
+        None
+    }
 
-#[cfg(all(windows, feature = "heif"))]
-pub fn decode_heif(_path: &Path, _max_px: u32) -> Option<RgbImage> {
-    None
+    pub fn to_rgb(image: &CGImage) -> Option<RgbImage> {
+        let (width, height) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let space = CGColorSpace::with_name(Some(unsafe { objc2_core_graphics::kCGColorSpaceSRGB }))?;
+        let mut rgba = vec![0u8; width * height * 4];
+        let ctx = unsafe {
+            CGBitmapContextCreate(
+                rgba.as_mut_ptr().cast(),
+                width,
+                height,
+                8,
+                width * 4,
+                Some(&space),
+                CGImageAlphaInfo::NoneSkipLast.0,
+            )
+        }?;
+        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64));
+        CGContext::draw_image(Some(&ctx), rect, Some(image));
+        drop(ctx);
+        let pixels = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        Some(RgbImage { width: width as u32, height: height as u32, pixels })
+    }
 }

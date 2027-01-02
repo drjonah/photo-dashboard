@@ -30,6 +30,23 @@ pub struct Parsed {
     pub text: Vec<String>,
 }
 
+/// A year a photo could be from, so a stray number isn't taken for a date.
+fn year_of(s: &str) -> Option<i32> {
+    s.parse().ok().filter(|y| s.len() == 4 && (1800..=2100).contains(y))
+}
+
+fn day_of(s: &str) -> Option<u32> {
+    s.trim_end_matches(',').parse().ok().filter(|d| s.len() <= 3 && (1..=31).contains(d))
+}
+
+/// "july 4" means the latest one that isn't in the future, unless a year follows.
+fn on_day(mo: u32, day: u32, year: Option<i32>, today: NaiveDate) -> Option<NaiveDate> {
+    match year {
+        Some(y) => NaiveDate::from_ymd_opt(y, mo, day),
+        None => (0..8).filter_map(|n| NaiveDate::from_ymd_opt(today.year() - n, mo, day)).find(|d| *d <= today),
+    }
+}
+
 pub fn parse(q: &str, today: NaiveDate) -> Parsed {
     let raw = q.trim();
     if raw.is_empty() {
@@ -111,21 +128,20 @@ pub fn parse(q: &str, today: NaiveDate) -> Parsed {
             i += 1;
             continue;
         }
-        if tokens[i].len() == 7 && tokens[i].as_bytes().get(4) == Some(&b'-') {
-            if let (Ok(y), Ok(mo)) = (tokens[i][..4].parse::<i32>(), tokens[i][5..].parse::<u32>()) {
-                if (1..=12).contains(&mo) {
-                    dates.push((NaiveDate::from_ymd_opt(y, mo, 1).unwrap(), month_end(y, mo)));
-                    i += 1;
-                    continue;
-                }
-            }
-        }
-        if let (Some(mo), Ok(y)) = (month_of(a), b.parse::<i32>()) {
+        if let Some((y, mo)) = a.split_once('-').and_then(|(y, m)| Some((year_of(y)?, m.parse::<u32>().ok().filter(|m| (1..=12).contains(m))?))) {
             dates.push((NaiveDate::from_ymd_opt(y, mo, 1).unwrap(), month_end(y, mo)));
-            i += 2;
+            i += 1;
             continue;
         }
-        if let (Ok(y), Some(mo)) = (a.parse::<i32>(), month_of(b)) {
+        // "july 4", "4 july", either with a year after it
+        let c = low.get(i + 2).and_then(|c| year_of(c));
+        let day = month_of(a).zip(day_of(b)).or_else(|| month_of(b).zip(day_of(a)));
+        if let Some(d) = day.and_then(|(mo, d)| on_day(mo, d, c, today)) {
+            dates.push((d, d));
+            i += if c.is_some() { 3 } else { 2 };
+            continue;
+        }
+        if let Some((mo, y)) = month_of(a).zip(year_of(b)).or_else(|| month_of(b).zip(year_of(a))) {
             dates.push((NaiveDate::from_ymd_opt(y, mo, 1).unwrap(), month_end(y, mo)));
             i += 2;
             continue;
@@ -136,12 +152,10 @@ pub fn parse(q: &str, today: NaiveDate) -> Parsed {
             i += 1;
             continue;
         }
-        if let Ok(y) = a.parse::<i32>() {
-            if (1800..=2100).contains(&y) && a.len() == 4 {
-                dates.push((NaiveDate::from_ymd_opt(y, 1, 1).unwrap(), NaiveDate::from_ymd_opt(y, 12, 31).unwrap()));
-                i += 1;
-                continue;
-            }
+        if let Some(y) = year_of(a) {
+            dates.push((NaiveDate::from_ymd_opt(y, 1, 1).unwrap(), NaiveDate::from_ymd_opt(y, 12, 31).unwrap()));
+            i += 1;
+            continue;
         }
         text.push(tokens[i].clone());
         i += 1;
@@ -150,10 +164,11 @@ pub fn parse(q: &str, today: NaiveDate) -> Parsed {
 }
 
 const FAV: &[&str] = &["fav", "favorite", "favorites", "favourite", "favourites"];
-const FIELDS: &[&str] = &["name", "dir", "camera", "place", "city", "region", "country", "labels", "ocr", "albums"];
-const PLACE_SQL: &str = "CASE WHEN lat IS NULL THEN '' ELSE (CAST(lat AS TEXT) || ',' || CAST(lon AS TEXT)) END";
+/// Matched anywhere in the text. What is in a picture is matched by whole words instead, because
+/// "car" inside "card" is noise.
+const FIELDS: &[&str] = &["name", "dir", "camera", "city", "region", "country", "albums"];
 
-pub fn clause(q: &str, today: NaiveDate, extra_ids: &[i64]) -> (String, Vec<String>) {
+pub fn clause(q: &str, today: NaiveDate) -> (String, Vec<String>) {
     let parsed = parse(q, today);
     let mut where_ = Vec::new();
     let mut args: Vec<String> = Vec::new();
@@ -164,7 +179,7 @@ pub fn clause(q: &str, today: NaiveDate, extra_ids: &[i64]) -> (String, Vec<Stri
     }
     let cols: Vec<String> = FIELDS
         .iter()
-        .map(|f| if *f == "place" { PLACE_SQL.into() } else { format!("ifnull({f},'')") })
+        .map(|f| format!("ifnull({f},'')"))
         .collect();
     let mut text_where = Vec::new();
     let mut text_args = Vec::new();
@@ -200,23 +215,16 @@ pub fn clause(q: &str, today: NaiveDate, extra_ids: &[i64]) -> (String, Vec<Stri
             }
         }
         bits.push("source IN (SELECT id FROM sources WHERE instr(lower(name), lower(?))>0)".into());
+        bits.push("id IN (SELECT rowid FROM smart_fts WHERE smart_fts MATCH ?)".into());
         text_where.push(format!("({})", bits.join(" OR ")));
         for _c in &cols {
             text_args.extend(forms.clone());
         }
         text_args.push(token.clone());
+        text_args.push(format!("{{place labels ocr}} : \"{}\"", token.replace('"', " ")));
     }
-    if !text_where.is_empty() && !extra_ids.is_empty() {
-        let marks = extra_ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
-        where_.push(format!("(({}) OR id IN ({marks}))", text_where.join(" AND ")));
-        args.extend(text_args);
-    } else if !text_where.is_empty() {
-        where_.extend(text_where);
-        args.extend(text_args);
-    } else if !extra_ids.is_empty() {
-        let marks = extra_ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
-        where_.push(format!("id IN ({marks})"));
-    }
+    where_.extend(text_where);
+    args.extend(text_args);
     (where_.join(" AND "), args)
 }
 
@@ -232,6 +240,14 @@ mod tests {
         )]);
         assert_eq!(parse("june 2024", today).dates[0].0, NaiveDate::from_ymd_opt(2024, 6, 1).unwrap());
         assert_eq!(parse("july 2022 beach", today).text, vec!["beach"]);
+        let d = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(parse("july 4", today).dates, vec![(d(2026, 7, 4), d(2026, 7, 4))]);
+        assert_eq!(parse("4 July 2023 party", today).dates, vec![(d(2023, 7, 4), d(2023, 7, 4))]);
+        assert_eq!(parse("2023-02", today).dates, vec![(d(2023, 2, 1), d(2023, 2, 28))]);
+        // Numbers that aren't dates are text, and never a crash.
+        assert_eq!(parse("may 300000", today).text, vec!["300000"]);
+        assert_eq!(parse("99999999999 feb", today).text, vec!["99999999999"]);
+        assert_eq!(parse("iphone 15", today).text, vec!["iphone", "15"]);
         assert_eq!(parse("last summer", today).dates[0].0, NaiveDate::from_ymd_opt(2026, 6, 1).unwrap());
     }
 }

@@ -1,79 +1,73 @@
-//! On-device labels and OCR. macOS uses Vision; Windows uses Windows.Media.Ocr.
+//! What is in a picture and what is written in it, read on this computer. Nothing is uploaded.
 
 use serde_json::{json, Value};
 use std::path::Path;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
-pub fn analyze(path: &Path) -> Result<Value> {
+/// Most of a picture's labels are guesses. Keep the likely ones.
+#[cfg(target_os = "macos")]
+const LABELS: usize = 15;
+
+pub struct Seen {
+    pub labels: Value,
+    pub ocr: String,
+}
+
+/// An error means try again later. A file that can't be opened as a picture is not an error:
+/// there is nothing to see in it, and looking again won't help.
+pub fn analyze(path: &Path, kind: &str) -> Result<Seen> {
     #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| macos(path, kind));
+    #[cfg(not(target_os = "macos"))]
     {
-        return analyze_macos(path);
-    }
-    #[cfg(windows)]
-    {
-        return analyze_windows(path);
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = path;
-        Ok(json!({"labels": [], "ocr": ""}))
+        let _ = (path, kind, Error::msg(""));
+        Ok(Seen { labels: json!([]), ocr: String::new() })
     }
 }
 
 #[cfg(target_os = "macos")]
-fn analyze_macos(path: &Path) -> Result<Value> {
-    // Vision classification + OCR via objc2-vision. If a request fails, return empty
-    // so indexing can continue.
-    let _ = path;
-    match vision_run(path) {
-        Ok(v) => Ok(v),
-        Err(_) => Ok(json!({"labels": [], "ocr": ""})),
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn vision_run(path: &Path) -> Result<Value> {
+fn macos(path: &Path, kind: &str) -> Result<Seen> {
     use objc2::rc::Retained;
     use objc2::AllocAnyThread;
-    use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
-    use objc2_vision::{VNClassifyImageRequest, VNImageRequestHandler, VNRecognizeTextRequest, VNRequest};
+    use objc2_foundation::{NSArray, NSDictionary};
+    use objc2_vision::{VNClassifyImageRequest, VNImageRequestHandler, VNRecognizeTextRequest};
 
-    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-    let handler = unsafe {
-        VNImageRequestHandler::initWithURL_options(VNImageRequestHandler::alloc(), &url, &NSDictionary::new())
+    let image = if kind == "video" { crate::decode::mac::frame(path, 1280) } else { crate::decode::mac::photo(path, 2048) };
+    let Some(image) = image else {
+        std::fs::File::open(path)?; // the drive going away is worth another try
+        return Ok(Seen { labels: json!([]), ocr: String::new() });
     };
-    let classify = unsafe { VNClassifyImageRequest::new() };
-    let ocr = unsafe { VNRecognizeTextRequest::new() };
-    let requests = NSArray::from_retained_slice(&[
-        Retained::into_super(Retained::into_super(classify.clone())),
-        Retained::into_super(Retained::into_super(ocr.clone())),
-    ]);
-    unsafe { handler.performRequests_error(&requests) }.map_err(|e| crate::error::Error::msg(e.to_string()))?;
-    let mut labels = Vec::new();
-    if let Some(results) = unsafe { classify.results() } {
-        for obs in results.iter() {
-            let conf = unsafe { obs.confidence() };
-            if conf >= 0.1 {
-                labels.push(json!({"name": unsafe { obs.identifier() }.to_string(), "confidence": conf}));
-            }
-        }
+    unsafe {
+        let handler = VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), &image, &NSDictionary::new());
+        let classify = VNClassifyImageRequest::new();
+        let text = VNRecognizeTextRequest::new();
+        text.setUsesLanguageCorrection(true);
+        let requests = NSArray::from_retained_slice(&[
+            Retained::into_super(Retained::into_super(classify.clone())),
+            Retained::into_super(Retained::into_super(text.clone())),
+        ]);
+        handler.performRequests_error(&requests).map_err(|e| Error::msg(e.to_string()))?;
+        let mut labels: Vec<(f32, String)> = classify
+            .results()
+            .iter()
+            .flat_map(|r| r.iter())
+            .filter(|o| o.confidence() >= 0.1)
+            .map(|o| (o.confidence(), o.identifier().to_string()))
+            .collect();
+        labels.sort_by(|a, b| b.0.total_cmp(&a.0));
+        labels.truncate(LABELS);
+        let words: Vec<String> = text
+            .results()
+            .iter()
+            .flat_map(|r| r.iter())
+            .filter_map(|o| o.topCandidates(1).iter().next().map(|t| t.string().to_string()))
+            .collect();
+        Ok(Seen {
+            labels: labels.into_iter().map(|(c, n)| json!({"name": n, "confidence": (c * 100.0).round() / 100.0})).collect(),
+            ocr: words.join(" "),
+        })
     }
-    let mut text = Vec::new();
-    if let Some(results) = unsafe { ocr.results() } {
-        for obs in results.iter() {
-            if let Some(top) = unsafe { obs.topCandidates(1) }.iter().next() {
-                text.push(unsafe { top.string() }.to_string());
-            }
-        }
-    }
-    Ok(json!({"labels": labels, "ocr": text.join(" ")}))
-}
-
-#[cfg(windows)]
-fn analyze_windows(path: &Path) -> Result<Value> {
-    let _ = path;
-    Ok(json!({"labels": [], "ocr": ""}))
 }
 
 pub fn labels_text(labels: &Value) -> String {
@@ -84,5 +78,5 @@ pub fn labels_text(labels: &Value) -> String {
         .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
         .map(|n| n.replace('_', " "))
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(", ")
 }

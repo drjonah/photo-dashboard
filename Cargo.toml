@@ -21,8 +21,20 @@ regex = "1"
 unicode-normalization = "0.1"
 flate2 = "1"
 parking_lot = "0.12"
-walkdir = "2"
-notify = "7"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 libc = "0.2"
 tempfile = "3"
+
+# Kept small and quick to start. Panics unwind so one bad file can't close the app.
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+
+# Hashing and decoding are far too slow unoptimized, even while developing.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.package.lumen-core]
+opt-level = 1

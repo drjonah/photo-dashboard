@@ -1,143 +1,222 @@
-//! The only code that changes files on a drive. Same safety rules as Python.
+//! The only code that changes files on a drive.
+//!
+//! - Marked files move to a To Delete folder on their own drive. Nothing is deleted directly.
+//! - A copy only moves after it and the copy being kept were both read in full and match.
+//! - A photo with no other copy only moves, and is only deleted, when that was approved separately.
+//! - Before a copy is deleted for good, the surviving copy is read in full once more.
+//! - Nothing is ever overwritten.
+//! - Each move is written down first, so a crash can't lose track of a file.
 
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::db::{now, Db};
 use crate::drives::{self, TRASH};
 use crate::error::{Error, Result};
-use crate::hash::full_hash;
-use crate::library::{self, file_from_row, public, FileRow, ITEM};
+use crate::hash::full_hash_tick;
+use crate::library::{self, file_from_row, FileRow, ITEM};
+use crate::scanner::mtime_ns;
 
-#[derive(Debug)]
-pub struct Hold(pub String);
+const CHANGED: &str = "It changed since the last scan. Scan the drive again";
+const AWAY: &str = "The drive isn't plugged in";
 
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct Progress {
+    pub label: String,
+    pub done: i64,
+    pub total: i64,
+    pub bytes: i64,
+    pub read: u64,
+}
+
+/// A running move, restore or deletion: how far it is, and a way to stop after the current file.
+#[derive(Default)]
+pub struct Work {
+    pub stop: AtomicBool,
+    pub progress: parking_lot::Mutex<Progress>,
+}
+
+impl Work {
+    fn start(&self, label: &str, total: usize) {
+        *self.progress.lock() = Progress { label: label.into(), total: total as i64, ..Default::default() };
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    fn step(&self, bytes: i64) {
+        let mut p = self.progress.lock();
+        p.done += 1;
+        p.bytes += bytes;
+    }
+
+    fn hash(&self, path: &Path) -> Result<String> {
+        full_hash_tick(path, |n| {
+            self.progress.lock().read += n as u64;
+            if self.stopped() {
+                return Err(Error::msg("Stopped before it was checked"));
+            }
+            Ok(())
+        })
+        .map_err(plain)
+    }
+}
+
+/// Say what went wrong in words a person can act on.
+fn plain(e: Error) -> Error {
+    let Error::Io(io) = &e else { return e };
+    Error::msg(match io.kind() {
+        ErrorKind::AlreadyExists => "Another file with that name is there now",
+        ErrorKind::NotFound => "The file isn't there any more. Scan the drive again",
+        ErrorKind::PermissionDenied => "The system didn't allow it. The file or folder may be locked",
+        ErrorKind::ReadOnlyFilesystem => "This drive can only be read, not changed",
+        ErrorKind::StorageFull => "The drive is full",
+        _ => return e,
+    })
+}
+
+/// Rename that refuses to replace an existing file.
 pub fn rename_new(src: &Path, dst: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        use std::ffi::CString;
-        let a = CString::new(src.to_string_lossy().as_bytes()).unwrap();
-        let b = CString::new(dst.to_string_lossy().as_bytes()).unwrap();
-        let rc = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), 4) }; // RENAME_EXCL
-        if rc == 0 {
+        use std::os::unix::ffi::OsStrExt;
+        let a = std::ffi::CString::new(src.as_os_str().as_bytes())?;
+        let b = std::ffi::CString::new(dst.as_os_str().as_bytes())?;
+        if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } == 0 {
             return Ok(());
         }
         let e = std::io::Error::last_os_error();
-        if e.raw_os_error() != Some(libc::ENOTSUP) && e.raw_os_error() != Some(libc::EINVAL) {
+        // Some drive formats can't do this in one step. Look first, then rename.
+        if !matches!(e.raw_os_error(), Some(libc::ENOTSUP) | Some(libc::EINVAL)) {
             return Err(e);
         }
     }
-    if dst.exists() {
-        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "File exists"));
+    if occupied(dst) {
+        return Err(ErrorKind::AlreadyExists.into());
     }
     fs::rename(src, dst)
 }
 
+/// Whether anything is there, including a link that leads nowhere. Unsure counts as yes.
+fn occupied(path: &Path) -> bool {
+    !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound)
+}
+
+/// Join and make sure no link leads outside the drive folder.
 pub fn within(root: &Path, rel: &str) -> Result<PathBuf> {
+    if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|p| p == "..") {
+        return Err(Error::msg("That isn't a file on this drive"));
+    }
     let path = root.join(rel);
-    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let parent = path.parent().unwrap_or(root);
-    let real_parent = parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf());
-    let prefix = format!("{}/", real_root.to_string_lossy().trim_end_matches('/'));
-    if real_parent != real_root && !real_parent.to_string_lossy().starts_with(&prefix) {
+    let real_root = root.canonicalize().map_err(|e| plain(e.into()))?;
+    let parent = path.parent().unwrap_or(root).canonicalize().map_err(|e| plain(e.into()))?;
+    if !parent.starts_with(&real_root) {
         return Err(Error::msg("The folder now points somewhere else"));
     }
     Ok(path)
 }
 
 struct Source {
-    id: i64,
     name: String,
     volume: String,
     rel: String,
 }
 
-fn sources(db: &Db) -> Result<HashMap<i64, Source>> {
+type Sources = HashMap<i64, Source>;
+
+fn sources(db: &Db) -> Result<Sources> {
     db.with(|c| {
         let mut stmt = c.prepare("SELECT id, name, volume, rel FROM sources")?;
-        let mut m = HashMap::new();
-        for r in stmt.query_map([], |r| {
-            Ok(Source { id: r.get(0)?, name: r.get(1)?, volume: r.get(2)?, rel: r.get(3)? })
-        })? {
-            let s = r?;
-            m.insert(s.id, s);
-        }
-        Ok(m)
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, Source { name: r.get(1)?, volume: r.get(2)?, rel: r.get(3)? })))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     })
 }
 
-fn src_root(s: &Source) -> Option<PathBuf> {
+fn root_of(srcs: &Sources, id: i64) -> Option<PathBuf> {
+    let s = srcs.get(&id)?;
     drives::root(&s.volume, &s.rel, false)
 }
 
-pub fn review(db: &Db) -> Result<Vec<Value>> {
+fn name_of(srcs: &Sources, id: i64) -> &str {
+    srcs.get(&id).map(|s| s.name.as_str()).unwrap_or("Removed drive")
+}
+
+/// Everything that depends on which files are in the library.
+fn settle(db: &Db) -> Result<()> {
+    library::regroup(db)?;
+    library::regroup_similar(db)?;
+    crate::albums::sync(db)?;
+    crate::events::recompute(db, false)?;
+    db.bump();
+    Ok(())
+}
+
+// ---- what is marked ----
+
+struct Marked {
+    item: FileRow,
+    class: &'static str,
+    last: bool,
+    need: Vec<i64>,
+}
+
+/// Sort everything marked into: has another copy, last copy, or waiting for a drive.
+fn review(db: &Db) -> Result<Vec<Marked>> {
+    let srcs = sources(db)?;
+    let here: HashSet<i64> = srcs.keys().copied().filter(|id| root_of(&srcs, *id).is_some()).collect();
     db.with(|c| {
-        let mut stmt = c.prepare(&format!("SELECT * FROM files WHERE {ITEM} AND decision='delete'"))?;
-        let marked: Vec<FileRow> = stmt.query_map([], file_from_row)?.filter_map(|r| r.ok()).collect();
+        let mut stmt = c.prepare(&format!("SELECT * FROM files WHERE {ITEM} AND decision='delete' ORDER BY taken, id"))?;
+        let marked: Vec<FileRow> = stmt.query_map([], file_from_row)?.collect::<rusqlite::Result<_>>()?;
         let ids: HashSet<i64> = marked.iter().map(|m| m.id).collect();
-        let srcs = {
-            let mut stmt = c.prepare("SELECT id, name, volume, rel FROM sources")?;
-            let mut m = HashMap::new();
-            for r in stmt.query_map([], |r| Ok(Source { id: r.get(0)?, name: r.get(1)?, volume: r.get(2)?, rel: r.get(3)? }))? {
-                let s = r?;
-                m.insert(s.id, s);
+        let mut kids = c.prepare("SELECT full FROM files WHERE state='ok' AND parent=?1")?;
+        let mut copies = c.prepare("SELECT source, COALESCE(parent, id) FROM files WHERE state='ok' AND full=?1")?;
+        let mut out = Vec::with_capacity(marked.len());
+        for item in marked {
+            let mut fulls: Vec<Option<String>> = vec![item.full.clone()];
+            for f in kids.query_map([item.id], |r| r.get(0))? {
+                fulls.push(f?);
             }
-            m
-        };
-        let mut out = Vec::new();
-        for m in marked {
-            let mut files = vec![m.clone()];
-            let mut kids = c.prepare("SELECT * FROM files WHERE state='ok' AND parent=?1")?;
-            for r in kids.query_map([m.id], file_from_row)? {
-                files.push(r?);
-            }
-            let mut others: Vec<Vec<FileRow>> = Vec::new();
-            for f in &files {
-                let mut o = Vec::new();
-                if let Some(full) = &f.full {
-                    let mut cs = c.prepare("SELECT * FROM files WHERE state='ok' AND full=?1")?;
-                    for r in cs.query_map([full], file_from_row)? {
-                        let r = r?;
-                        let owner = r.parent.unwrap_or(r.id);
+            // For each file of the item, the drives with a copy that isn't marked too.
+            let mut others: Vec<Vec<i64>> = Vec::new();
+            for full in &fulls {
+                let mut on = Vec::new();
+                if let Some(full) = full {
+                    for r in copies.query_map([full], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+                        let (source, owner) = r?;
                         if !ids.contains(&owner) {
-                            o.push(r);
+                            on.push(source);
                         }
                     }
                 }
-                others.push(o);
+                others.push(on);
             }
             let last = others.iter().any(|o| o.is_empty());
             let mut need = HashSet::new();
-            if srcs.get(&m.source).and_then(src_root).is_none() {
-                need.insert(m.source);
+            if !here.contains(&item.source) {
+                need.insert(item.source);
             }
             if !last {
-                for o in &others {
-                    if !o.iter().any(|c| srcs.get(&c.source).and_then(src_root).is_some()) {
-                        if let Some(first) = o.first() {
-                            need.insert(first.source);
-                        }
+                for on in &others {
+                    if !on.iter().any(|s| here.contains(s)) {
+                        need.insert(on[0]);
                     }
                 }
             }
-            let class = if !need.is_empty() {
-                "waiting"
-            } else if !last {
-                "copy"
-            } else if m.shot != 0 {
-                "last_shot"
-            } else {
-                "last"
+            let class = match (need.is_empty(), last, item.shot != 0) {
+                (false, _, _) => "waiting",
+                (true, false, _) => "copy",
+                (true, true, true) => "last_shot",
+                (true, true, false) => "last",
             };
-            out.push(json!({
-                "item": public(&m),
-                "class": class,
-                "last": last,
-                "need": need.iter().copied().collect::<Vec<_>>(),
-            }));
+            let mut need: Vec<i64> = need.into_iter().collect();
+            need.sort_unstable();
+            out.push(Marked { item, class, last, need });
         }
         Ok(out)
     })
@@ -145,83 +224,85 @@ pub fn review(db: &Db) -> Result<Vec<Value>> {
 
 pub fn summary(db: &Db) -> Result<Value> {
     let rows = review(db)?;
-    let mut out = json!({
-        "copy": {"count": 0, "bytes": 0, "items": [], "ids": []},
-        "last": {"count": 0, "bytes": 0, "items": [], "ids": []},
-        "last_shot": {"count": 0, "bytes": 0, "items": [], "ids": []},
-        "waiting": {"count": 0, "bytes": 0, "items": [], "ids": []},
-        "need": []
-    });
-    let mut need = HashSet::new();
-    for r in &rows {
-        let class = r["class"].as_str().unwrap();
-        let size = r["item"]["size"].as_i64().unwrap_or(0);
-        out[class]["count"] = json!(out[class]["count"].as_i64().unwrap() + 1);
-        out[class]["bytes"] = json!(out[class]["bytes"].as_i64().unwrap() + size);
-        if let Some(arr) = out[class]["ids"].as_array_mut() {
-            arr.push(r["item"]["id"].clone());
-        }
-        if let Some(arr) = out[class]["items"].as_array_mut() {
-            if arr.len() < 300 {
-                arr.push(r["item"].clone());
-            }
-        }
-        if let Some(ns) = r["need"].as_array() {
-            for n in ns {
-                if let Some(i) = n.as_i64() {
-                    need.insert(i);
-                }
-            }
-        }
+    let mut out = serde_json::Map::new();
+    for class in ["copy", "last", "last_shot", "waiting"] {
+        let these: Vec<&Marked> = rows.iter().filter(|r| r.class == class).collect();
+        out.insert(
+            class.into(),
+            json!({
+                "count": these.len(),
+                "bytes": these.iter().map(|r| r.item.item_size).sum::<i64>(),
+                "ids": these.iter().map(|r| r.item.id).collect::<Vec<_>>(),
+            }),
+        );
     }
-    out["need"] = json!(need.into_iter().collect::<Vec<_>>());
-    Ok(out)
+    let mut need: Vec<i64> = rows.iter().flat_map(|r| r.need.iter().copied()).collect();
+    need.sort_unstable();
+    need.dedup();
+    out.insert("need".into(), json!(need));
+    Ok(Value::Object(out))
 }
 
+// ---- after a crash or an unplugged drive ----
+
+/// Settle moves that were interrupted, by looking at where each file actually is.
 pub fn recover(db: &Db) -> Result<()> {
-    let rows: Vec<(i64, i64, i64, String, String, String)> = db.with(|c| {
-        let mut stmt = c.prepare("SELECT id, file, source, rel, trash_rel, status FROM trash WHERE status IN ('moving','restoring','emptying')")?;
-        let v = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
-            .filter_map(|r| r.ok())
-            .collect();
-        Ok(v)
+    let rows: Vec<(i64, i64, i64, String, String, String, i64)> = db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT id, file, source, rel, trash_rel, status, size FROM trash WHERE status IN ('moving','restoring','emptying')",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     })?;
+    if rows.is_empty() {
+        return Ok(());
+    }
     let srcs = sources(db)?;
-    for (id, file, source, rel, trash_rel, status) in rows {
-        let Some(src) = srcs.get(&source) else { continue };
-        let Some(root) = drives::root(&src.volume, &src.rel, true) else { continue };
-        let here = root.join(&rel).exists();
-        let there = root.join(&trash_rel).exists();
+    let mut changed = false;
+    for (id, file, source, rel, trash_rel, status, size) in rows {
+        let Some(root) = root_of(&srcs, source) else { continue }; // settled when the drive is back
+        let here = occupied(&root.join(&rel));
+        let there = occupied(&root.join(&trash_rel));
+        let set = |c: &rusqlite::Connection, status: &str| c.execute("UPDATE trash SET status=?1 WHERE id=?2", params![status, id]);
         db.tx(|c| {
             if there {
-                c.execute("UPDATE trash SET status='moved' WHERE id=?1", [id])?;
+                set(c, "moved")?;
                 c.execute("UPDATE files SET state='trashed' WHERE id=?1", [file])?;
             } else if status == "emptying" {
-                c.execute("UPDATE trash SET status='emptied' WHERE id=?1", [id])?;
+                set(c, "emptied")?;
+                c.execute("DELETE FROM files WHERE id=?1 AND state='trashed'", [file])?;
+                log(c, "Deleted for good", name_of(&srcs, source), &rel, size, "")?;
             } else if here {
-                c.execute("UPDATE trash SET status='restored' WHERE id=?1", [id])?;
+                set(c, "restored")?;
                 c.execute("UPDATE files SET state='ok' WHERE id=?1", [file])?;
+            } else {
+                return Ok(());
             }
+            changed = true;
             Ok(())
         })?;
     }
-    library::regroup(db)?;
-    library::regroup_similar(db)?;
-    crate::albums::sync(db)?;
-    crate::events::recompute(db, false)?;
+    if changed {
+        settle(db)?;
+    }
     Ok(())
 }
 
-pub fn move_marked(db: &Db, expected: i64, allow_last: bool, allow_shots: bool) -> Result<Value> {
-    let rows = review(db)?;
-    let ready: Vec<_> = rows
-        .iter()
-        .filter(|r| {
-            let class = r["class"].as_str().unwrap();
-            class == "copy" || (class == "last" && allow_last) || (class == "last_shot" && allow_shots)
-        })
-        .cloned()
+fn log(c: &rusqlite::Connection, action: &str, drive: &str, path: &str, size: i64, detail: &str) -> rusqlite::Result<usize> {
+    c.execute(
+        "INSERT INTO log(at,action,drive,path,size,detail) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![now(), action, drive, path, size, detail],
+    )
+}
+
+// ---- marked files -> To Delete ----
+
+pub fn move_marked(db: &Db, expected: i64, allow_last: bool, allow_shots: bool, work: &Work) -> Result<Value> {
+    let ready: Vec<Marked> = review(db)?
+        .into_iter()
+        .filter(|r| r.class == "copy" || (r.class == "last" && allow_last) || (r.class == "last_shot" && allow_shots))
         .collect();
     if ready.len() as i64 != expected {
         return Err(Error::msg("The list changed since you looked. Check the new total and try again."));
@@ -229,130 +310,130 @@ pub fn move_marked(db: &Db, expected: i64, allow_last: bool, allow_shots: bool) 
     if ready.is_empty() {
         return Err(Error::msg("Nothing is ready to move."));
     }
-    let approved: HashSet<i64> = ready
-        .iter()
-        .filter(|r| r["last"].as_bool() == Some(true))
-        .filter_map(|r| r["item"]["id"].as_i64())
-        .collect();
-    let batch: HashSet<i64> = ready.iter().filter_map(|r| r["item"]["id"].as_i64()).collect();
+    work.start("Moving to To Delete", ready.len());
     let srcs = sources(db)?;
+    let batch: HashSet<i64> = ready.iter().map(|r| r.item.id).collect();
+    let mut checked = HashMap::new();
     let mut held = Vec::new();
-    let mut moved = 0i64;
-    let mut bytes = 0i64;
-    let mut checked: HashMap<i64, String> = HashMap::new();
+    let (mut moved, mut bytes) = (0, 0);
     for r in &ready {
-        let id = r["item"]["id"].as_i64().unwrap();
-        match move_item(db, id, &srcs, &batch, &approved, &mut checked) {
-            Ok(sz) => {
+        if work.stopped() {
+            break;
+        }
+        let item = &r.item;
+        match move_item(db, item.id, &srcs, &batch, r.last, &mut checked, work) {
+            Ok(()) => {
                 moved += 1;
-                bytes += sz;
+                bytes += item.item_size;
+                work.step(item.item_size);
             }
-            Err(e) => held.push(json!({"path": r["item"]["name"], "why": e.to_string()})),
+            Err(e) => {
+                held.push(json!({"id": item.id, "path": format!("{} / {}", name_of(&srcs, item.source), item.rel), "why": plain(e).to_string()}));
+                work.step(0);
+            }
         }
     }
-    library::regroup(db)?;
-    library::regroup_similar(db)?;
-    crate::albums::sync(db)?;
-    crate::events::recompute(db, false)?;
-    Ok(json!({"moved": moved, "bytes": bytes, "held": held, "held_count": held.len(), "finished": true}))
+    settle(db)?;
+    Ok(json!({"moved": moved, "bytes": bytes, "held": held.iter().take(200).collect::<Vec<_>>(), "held_count": held.len(), "stopped": work.stopped()}))
 }
 
-fn verify(f: &FileRow, root: &Path, checked: &mut HashMap<i64, String>) -> Result<(PathBuf, String, u64, u64)> {
-    let path = within(root, &f.rel)?;
-    let st = fs::symlink_metadata(&path)?;
-    if !st.is_file() {
-        return Err(Error::msg("It changed since the last scan. Scan the drive again"));
+/// The file is where the scan saw it, with the same size and time.
+fn unchanged(root: &Path, rel: &str, size: i64, mtime: i64) -> Result<(PathBuf, fs::Metadata)> {
+    let path = within(root, rel)?;
+    let st = fs::symlink_metadata(&path).map_err(|e| plain(e.into()))?;
+    if !st.is_file() || st.len() as i64 != size || mtime_ns(&st) != mtime {
+        return Err(Error::msg(CHANGED));
     }
-    let mtime = st.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i64).unwrap_or(0);
-    if st.len() as i64 != f.size || mtime != f.mtime {
-        return Err(Error::msg("It changed since the last scan. Scan the drive again"));
-    }
+    Ok((path, st))
+}
+
+/// Read a file in full and make sure it is still what the scan saw.
+fn verify(f: &FileRow, root: &Path, checked: &mut HashMap<i64, String>, work: &Work) -> Result<(PathBuf, fs::Metadata, String)> {
+    let (path, st) = unchanged(root, &f.rel, f.size, f.mtime)?;
     if !checked.contains_key(&f.id) {
-        checked.insert(f.id, full_hash(&path)?);
+        checked.insert(f.id, work.hash(&path)?);
+        unchanged(root, &f.rel, f.size, f.mtime)?; // nothing wrote to it while it was read
     }
+    Ok((path, st, checked[&f.id].clone()))
+}
+
+/// Two names for one file are not two copies.
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     #[cfg(unix)]
-    let (dev, ino) = {
+    {
         use std::os::unix::fs::MetadataExt;
-        (st.dev(), st.ino())
-    };
+        (a.dev(), a.ino()) == (b.dev(), b.ino())
+    }
     #[cfg(not(unix))]
-    let (dev, ino) = (0u64, 0u64);
-    Ok((path, checked[&f.id].clone(), dev, ino))
+    {
+        let _ = (a, b);
+        false
+    }
+}
+
+struct Step {
+    file: FileRow,
+    path: PathBuf,
+    reason: &'static str,
 }
 
 fn move_item(
     db: &Db,
     item_id: i64,
-    srcs: &HashMap<i64, Source>,
+    srcs: &Sources,
     batch: &HashSet<i64>,
-    approved: &HashSet<i64>,
+    approved_last: bool,
     checked: &mut HashMap<i64, String>,
-) -> Result<i64> {
-    let item = db.with(|c| {
-        c.query_row(&format!("SELECT * FROM files WHERE id=?1 AND {ITEM}"), [item_id], file_from_row)
-            .optional()
-            .map_err(Into::into)
-    })?;
-    let Some(item) = item else { return Err(Error::msg("It is no longer marked")) };
-    if item.decision.as_deref() != Some("delete") {
-        return Err(Error::msg("It is no longer marked"));
-    }
-    if item.protected != 0 {
-        return Err(Error::msg("It is in a protected folder"));
-    }
-    let mut files = vec![item.clone()];
-    db.with(|c| {
+    work: &Work,
+) -> Result<()> {
+    let (item, files) = db.with(|c| {
+        let item = c.query_row(&format!("SELECT * FROM files WHERE id=?1 AND {ITEM}"), [item_id], file_from_row).optional()?;
+        let Some(item) = item.filter(|i| i.decision.as_deref() == Some("delete")) else {
+            return Err(Error::msg("It is no longer marked"));
+        };
+        let mut files = vec![item.clone()];
         let mut stmt = c.prepare("SELECT * FROM files WHERE parent=?1 AND state='ok'")?;
         for r in stmt.query_map([item_id], file_from_row)? {
             files.push(r?);
         }
-        Ok(())
+        Ok((item, files))
     })?;
-    let src = srcs.get(&item.source).ok_or_else(|| Error::msg("The drive isn't plugged in"))?;
-    let root = src_root(src).ok_or_else(|| Error::msg("The drive isn't plugged in"))?;
+    if item.protected != 0 {
+        return Err(Error::msg("It is in a protected folder"));
+    }
+    let root = root_of(srcs, item.source).ok_or_else(|| Error::msg(AWAY))?;
     let mut plan = Vec::new();
-    for f in &files {
-        if approved.contains(&item_id) {
-            let path = within(&root, &f.rel)?;
-            let st = fs::symlink_metadata(&path)?;
-            let mtime = st.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i64).unwrap_or(0);
-            if !st.is_file() || st.len() as i64 != f.size || mtime != f.mtime {
-                return Err(Error::msg("It changed since the last scan. Scan the drive again"));
-            }
-            plan.push((f.clone(), path, "last"));
+    for f in files {
+        if approved_last {
+            let (path, _) = unchanged(&root, &f.rel, f.size, f.mtime)?;
+            plan.push(Step { file: f, path, reason: "last" });
             continue;
         }
-        let (path, digest, dev, ino) = verify(f, &root, checked)?;
+        let (path, st, digest) = verify(&f, &root, checked, work)?;
         if Some(&digest) != f.full.as_ref() {
-            return Err(Error::msg("It changed since the last scan. Scan the drive again"));
+            return Err(Error::msg(CHANGED));
         }
+        let copies: Vec<FileRow> = db.with(|c| {
+            let mut stmt = c.prepare_cached(
+                "SELECT * FROM files f WHERE state='ok' AND full=?1 AND id!=?2
+                 AND NOT EXISTS (SELECT 1 FROM files o WHERE o.id=COALESCE(f.parent, f.id) AND o.decision='delete')",
+            )?;
+            let rows = stmt.query_map(params![digest, f.id], file_from_row)?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })?;
         let mut why = "The kept copy couldn't be checked".to_string();
         let mut found = false;
-        let copies: Vec<FileRow> = db.with(|c| {
-            let mut stmt = c.prepare("SELECT * FROM files WHERE state='ok' AND full=?1 AND id!=?2")?;
-            let v = stmt.query_map(params![f.full, f.id], file_from_row)?.filter_map(|r| r.ok()).collect();
-            Ok(v)
-        })?;
-        for cpy in copies {
-            let owner = cpy.parent.unwrap_or(cpy.id);
+        for copy in copies {
+            let owner = copy.parent.unwrap_or(copy.id);
             if batch.contains(&owner) || owner == item_id {
                 continue;
             }
-            let marked: bool = db.with(|c| {
-                Ok(c.query_row("SELECT 1 FROM files WHERE id=?1 AND decision='delete'", [owner], |_| Ok(true))
-                    .optional()?
-                    .unwrap_or(false))
-            })?;
-            if marked {
-                continue;
-            }
-            let Some(csrc) = srcs.get(&cpy.source) else { continue };
-            let Some(croot) = src_root(csrc) else {
+            let Some(copy_root) = root_of(srcs, copy.source) else {
                 why = "The kept copy's drive isn't plugged in".into();
                 continue;
             };
-            match verify(&cpy, &croot, checked) {
-                Ok((_, cdigest, cdev, cino)) if cdigest == digest && (cdev, cino) != (dev, ino) => {
+            match verify(&copy, &copy_root, checked, work) {
+                Ok((_, other, d)) if d == digest && !same_file(&st, &other) => {
                     found = true;
                     break;
                 }
@@ -362,339 +443,367 @@ fn move_item(
         if !found {
             return Err(Error::msg(why));
         }
-        plan.push((f.clone(), path, "copy"));
+        plan.push(Step { file: f, path, reason: "copy" });
     }
-    rename_all(db, &plan, &item, &root, &src.name)?;
-    Ok(item.item_size)
+    rename_all(db, &plan, item_id, &root, name_of(srcs, item.source))
 }
 
-fn free_name(root: &Path, rel: &str) -> Result<String> {
-    let path = Path::new(rel);
-    let stem = path.with_extension("").to_string_lossy().into_owned();
-    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    let mut n = 1;
-    loop {
-        let t = if n > 1 {
-            format!("{TRASH}/{stem} ({n}){ext}")
-        } else {
-            format!("{TRASH}/{stem}{ext}")
-        };
-        if let Some(parent) = root.join(&t).parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if !root.join(&t).exists() {
-            return Ok(t);
-        }
-        n += 1;
+/// A free name in To Delete, keeping the folder the file came from.
+fn free_name(root: &Path, rel: &str) -> Result<(String, PathBuf)> {
+    if fs::symlink_metadata(root.join(TRASH)).is_ok_and(|m| !m.is_dir()) {
+        return Err(Error::msg("The To Delete folder on this drive isn't a normal folder"));
     }
+    let (folder, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    let dir = if folder.is_empty() { TRASH.to_string() } else { format!("{TRASH}/{folder}") };
+    fs::create_dir_all(root.join(&dir))?;
+    for n in 1..10_000 {
+        let t = if n == 1 { format!("{dir}/{stem}{ext}") } else { format!("{dir}/{stem} ({n}){ext}") };
+        let path = within(root, &t)?;
+        if !occupied(&path) {
+            return Ok((t, path));
+        }
+    }
+    Err(Error::msg("There is no free name left in To Delete"))
 }
 
-fn rename_all(db: &Db, plan: &[(FileRow, PathBuf, &str)], item: &FileRow, root: &Path, drive: &str) -> Result<()> {
-    let mut done: Vec<(i64, FileRow, PathBuf, PathBuf)> = Vec::new();
-    for (f, path, reason) in plan {
-        let trash_rel = free_name(root, &f.rel)?;
-        let dst = within(root, &trash_rel)?;
-        let tid = db.with(|c| {
-            c.execute(
-                "INSERT INTO trash(file,item,source,rel,trash_rel,size,full,reason,status,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'moving',?9)",
-                params![f.id, item.id, f.source, f.rel, trash_rel, f.size, f.full, reason, now()],
-            )?;
-            Ok(c.last_insert_rowid())
-        })?;
-        if let Err(e) = rename_new(path, &dst) {
-            db.with(|c| {
-                c.execute("DELETE FROM trash WHERE id=?1", [tid])?;
+/// Move every file of an item, or none of them, so a photo and its video stay together.
+fn rename_all(db: &Db, plan: &[Step], item_id: i64, root: &Path, drive: &str) -> Result<()> {
+    let mut done: Vec<(i64, &Step, PathBuf)> = Vec::new();
+    let mut go = || -> Result<()> {
+        for step in plan {
+            let f = &step.file;
+            let (trash_rel, dst) = free_name(root, &f.rel)?;
+            let tid = db.with(|c| {
+                c.execute(
+                    "INSERT INTO trash(file,item,source,rel,trash_rel,size,full,reason,status,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'moving',?9)",
+                    params![f.id, item_id, f.source, f.rel, trash_rel, f.size, f.full, step.reason, now()],
+                )?;
+                Ok(c.last_insert_rowid())
+            })?;
+            if let Err(e) = rename_new(&step.path, &dst) {
+                db.with(|c| Ok(c.execute("DELETE FROM trash WHERE id=?1", [tid])?))?;
+                return Err(e.into());
+            }
+            done.push((tid, step, dst));
+            db.tx(|c| {
+                c.execute("UPDATE trash SET status='moved' WHERE id=?1", [tid])?;
+                c.execute("UPDATE files SET state='trashed' WHERE id=?1", [f.id])?;
+                let detail = if step.reason == "copy" { "Another copy was checked" } else { "No other copy, approved" };
+                log(c, "Moved to To Delete", drive, &f.rel, f.size, detail)?;
                 Ok(())
             })?;
-            for (tid, f, path, dst) in done.iter().rev() {
-                let _ = rename_new(dst, path);
-                db.tx(|c| {
-                    c.execute("UPDATE trash SET status='restored' WHERE id=?1", [tid])?;
-                    c.execute("UPDATE files SET state='ok' WHERE id=?1", [f.id])?;
-                    c.execute(
-                        "INSERT INTO log(at,action,drive,path,size,detail) VALUES(?1,'Put back',?2,?3,?4,'Part of the item couldn''t be moved')",
-                        params![now(), drive, f.rel, f.size],
-                    )?;
-                    Ok(())
-                })?;
-            }
-            return Err(e.into());
         }
-        done.push((tid, f.clone(), path.clone(), dst));
+        Ok(())
+    };
+    let Err(e) = go() else { return Ok(()) };
+    for (tid, step, dst) in done.iter().rev() {
+        if rename_new(dst, &step.path).is_err() {
+            continue; // it stays in To Delete, and stays listed there
+        }
         db.tx(|c| {
-            c.execute("UPDATE trash SET status='moved' WHERE id=?1", [tid])?;
-            c.execute("UPDATE files SET state='trashed' WHERE id=?1", [f.id])?;
-            let detail = if *reason == "copy" { "Another copy was checked" } else { "No other copy, approved" };
-            c.execute(
-                "INSERT INTO log(at,action,drive,path,size,detail) VALUES(?1,'Moved to To Delete',?2,?3,?4,?5)",
-                params![now(), drive, f.rel, f.size, detail],
-            )?;
+            c.execute("UPDATE trash SET status='restored' WHERE id=?1", [tid])?;
+            c.execute("UPDATE files SET state='ok' WHERE id=?1", [step.file.id])?;
+            log(c, "Put back", drive, &step.file.rel, step.file.size, "Part of the item couldn't be moved")?;
             Ok(())
         })?;
+        tidy(root, dst);
     }
-    Ok(())
+    Err(e)
 }
 
+// ---- To Delete -> back, or gone ----
+
+struct Trashed {
+    id: i64,
+    file: i64,
+    item: i64,
+    source: i64,
+    rel: String,
+    trash_rel: String,
+    size: i64,
+    full: Option<String>,
+    mtime: Option<i64>,
+}
+
+fn trashed(db: &Db) -> Result<Vec<Trashed>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT t.id, t.file, t.item, t.source, t.rel, t.trash_rel, t.size, t.full, f.mtime
+             FROM trash t LEFT JOIN files f ON f.id=t.file AND f.state='trashed' WHERE t.status='moved' ORDER BY t.id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Trashed {
+                id: r.get(0)?,
+                file: r.get(1)?,
+                item: r.get(2)?,
+                source: r.get(3)?,
+                rel: r.get(4)?,
+                trash_rel: r.get(5)?,
+                size: r.get(6)?,
+                full: r.get(7)?,
+                mtime: r.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+/// What is in To Delete now, counted in photos and videos the way the rest of the app counts.
+/// `last` have no other copy that is plugged in right now.
 pub fn trash_list(db: &Db) -> Result<Value> {
     let srcs = sources(db)?;
-    let rows: Vec<(i64, i64, i64, i64, String, i64, Option<String>, String)> = db.with(|c| {
-        let mut stmt = c.prepare("SELECT id, file, item, source, rel, size, full, at FROM trash WHERE status='moved' ORDER BY id DESC")?;
-        let v = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
-            .filter_map(|r| r.ok())
-            .collect();
-        Ok(v)
-    })?;
-    let roots: HashMap<i64, Option<PathBuf>> = srcs.iter().map(|(i, s)| (*i, src_root(s))).collect();
-    let safe = still_copied(db, &rows, &roots)?;
-    let mut out = json!({"count": 0, "bytes": 0, "last": 0, "waiting": 0, "ready": 0, "ready_bytes": 0, "items": []});
+    let rows = trashed(db)?;
+    let safe = still_copied(db, &srcs, &rows)?;
+    let mut items: HashMap<i64, (i64, bool, bool)> = HashMap::new(); // bytes, here, last
     for t in &rows {
-        out["count"] = json!(out["count"].as_i64().unwrap() + 1);
-        out["bytes"] = json!(out["bytes"].as_i64().unwrap() + t.5);
-        if roots.get(&t.3).and_then(|r| r.as_ref()).is_none() {
-            out["waiting"] = json!(out["waiting"].as_i64().unwrap() + 1);
-        } else {
-            out["ready"] = json!(out["ready"].as_i64().unwrap() + 1);
-            out["ready_bytes"] = json!(out["ready_bytes"].as_i64().unwrap() + t.5);
-            if !safe.contains(&t.0) {
-                out["last"] = json!(out["last"].as_i64().unwrap() + 1);
-            }
-        }
-        if out["items"].as_array().unwrap().len() < 300 {
-            out["items"].as_array_mut().unwrap().push(json!({
-                "id": t.0, "file": t.1, "item": t.2, "source": t.3, "rel": t.4, "size": t.5,
-                "last": !safe.contains(&t.0), "at": t.7
-            }));
-        }
+        let e = items.entry(t.item).or_insert((0, true, false));
+        e.0 += t.size;
+        e.1 &= root_of(&srcs, t.source).is_some();
+        e.2 |= !safe.contains(&t.id);
     }
-    Ok(out)
+    let sum = |keep: &dyn Fn(&(i64, bool, bool)) -> bool| {
+        let these: Vec<_> = items.values().filter(|i| keep(i)).collect();
+        json!({"count": these.len(), "bytes": these.iter().map(|i| i.0).sum::<i64>()})
+    };
+    let mut last_ids: Vec<i64> = items.iter().filter(|(_, i)| i.2).map(|(id, _)| *id).collect();
+    last_ids.sort_unstable();
+    Ok(json!({
+        "all": sum(&|_| true),
+        "copies": sum(&|i| i.1 && !i.2),
+        "last": sum(&|i| i.1 && i.2),
+        "waiting": sum(&|i| !i.1),
+        "last_ids": last_ids,
+    }))
 }
 
-fn still_copied(
-    db: &Db,
-    rows: &[(i64, i64, i64, i64, String, i64, Option<String>, String)],
-    roots: &HashMap<i64, Option<PathBuf>>,
-) -> Result<HashSet<i64>> {
+/// Trash ids whose content is in a file that is on a plugged-in drive right now.
+fn still_copied(db: &Db, srcs: &Sources, rows: &[Trashed]) -> Result<HashSet<i64>> {
     let mut safe = HashSet::new();
-    let mut seen: HashMap<String, bool> = HashMap::new();
+    let mut seen: HashMap<&str, bool> = HashMap::new();
     for t in rows {
-        let Some(full) = &t.6 else { continue };
+        let Some(full) = t.full.as_deref() else { continue };
         if !seen.contains_key(full) {
-            let mut ok = false;
-            let copies: Vec<(i64, String, i64, i64)> = db.with(|c| {
-                let mut stmt = c.prepare("SELECT source, rel, size, mtime FROM files WHERE state='ok' AND full=?1")?;
-                let v = stmt
-                    .query_map([full], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-                    .filter_map(|r| r.ok())
-                    .collect();
-                Ok(v)
-            })?;
-            for (source, rel, size, mtime) in copies {
-                let Some(Some(root)) = roots.get(&source) else { continue };
-                if let Ok(st) = fs::symlink_metadata(root.join(&rel)) {
-                    let mt = st.modified().ok().and_then(|tm| tm.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as i64).unwrap_or(0);
-                    if st.is_file() && st.len() as i64 == size && mt == mtime {
-                        ok = true;
-                        break;
-                    }
-                }
-            }
-            seen.insert(full.clone(), ok);
+            let ok = copies_of(db, full)?.iter().any(|c| {
+                root_of(srcs, c.source).is_some_and(|root| unchanged(&root, &c.rel, c.size, c.mtime).is_ok())
+            });
+            seen.insert(full, ok);
         }
         if seen[full] {
-            safe.insert(t.0);
+            safe.insert(t.id);
         }
     }
     Ok(safe)
 }
 
-pub fn restore(db: &Db, ids: Option<&[i64]>) -> Result<Value> {
-    let mut rows: Vec<(i64, i64, i64, String, String, i64)> = db.with(|c| {
-        let mut stmt = c.prepare("SELECT id, file, source, rel, trash_rel, size FROM trash WHERE status='moved' ORDER BY id")?;
-        let v = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
-            .filter_map(|r| r.ok())
-            .collect();
-        Ok(v)
-    })?;
-    if let Some(ids) = ids {
-        let set: HashSet<i64> = ids.iter().copied().collect();
-        let items: HashSet<i64> = db.with(|c| {
-            let mut s = HashSet::new();
-            for id in &set {
-                if let Some(item) = c.query_row("SELECT item FROM trash WHERE id=?1", [id], |r| r.get::<_, i64>(0)).optional()? {
-                    s.insert(item);
-                }
-            }
-            Ok(s)
-        })?;
-        rows.retain(|t| items.contains(&t.0) || set.contains(&t.0));
-        // restore whole items
-        let item_ids: HashSet<i64> = {
-            let mut s = HashSet::new();
-            db.with(|c| {
-                for t in &rows {
-                    if set.contains(&t.0) {
-                        s.insert(c.query_row("SELECT item FROM trash WHERE id=?1", [t.0], |r| r.get::<_, i64>(0))?);
-                    }
-                }
-                Ok(())
-            })?;
-            s
-        };
-        rows = db.with(|c| {
-            let mut stmt = c.prepare("SELECT id, file, source, rel, trash_rel, size FROM trash WHERE status='moved' ORDER BY id")?;
-            let all: Vec<(i64, i64, i64, String, String, i64)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
-                .filter_map(|r| r.ok())
-                .collect();
-            Ok(all.into_iter().filter(|t| {
-                c.query_row("SELECT item FROM trash WHERE id=?1", [t.0], |r| r.get::<_, i64>(0))
-                    .map(|item| item_ids.contains(&item))
-                    .unwrap_or(false)
-            }).collect())
-        })?;
+fn copies_of(db: &Db, full: &str) -> Result<Vec<FileRow>> {
+    db.with(|c| {
+        let mut stmt = c.prepare_cached("SELECT * FROM files WHERE state='ok' AND full=?1")?;
+        let rows = stmt.query_map([full], file_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+/// Put items back where they were. `items` are photo ids; None means everything.
+pub fn restore(db: &Db, items: Option<&[i64]>, work: &Work) -> Result<Value> {
+    let mut rows = trashed(db)?;
+    if let Some(items) = items {
+        let want: HashSet<i64> = items.iter().copied().collect();
+        rows.retain(|t| want.contains(&t.item));
     }
     if rows.is_empty() {
         return Err(Error::msg("Nothing to restore."));
     }
+    work.start("Putting back", rows.len());
     let srcs = sources(db)?;
     let mut held = Vec::new();
-    let mut n = 0;
-    for t in rows {
-        let src = &srcs[&t.2];
-        let Some(root) = src_root(src) else {
-            held.push(json!({"path": t.3, "why": "The drive isn't plugged in"}));
-            continue;
-        };
-        let result = (|| -> Result<()> {
-            let src_path = within(&root, &t.4)?;
-            if let Some(parent) = root.join(&t.3).parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let dst = within(&root, &t.3)?;
-            db.with(|c| {
-                c.execute("UPDATE trash SET status='restoring' WHERE id=?1", [t.0])?;
-                Ok(())
-            })?;
-            if let Err(e) = rename_new(&src_path, &dst) {
-                db.with(|c| {
-                    c.execute("UPDATE trash SET status='moved' WHERE id=?1", [t.0])?;
-                    Ok(())
-                })?;
-                return Err(e.into());
-            }
-            db.tx(|c| {
-                c.execute("UPDATE trash SET status='restored' WHERE id=?1", [t.0])?;
-                c.execute(
-                    "UPDATE files SET state='ok', decision=CASE WHEN parent IS NULL THEN 'keep' END WHERE id=?1",
-                    [t.1],
-                )?;
-                c.execute(
-                    "INSERT INTO log(at,action,drive,path,size,detail) VALUES(?1,'Restored',?2,?3,?4,'')",
-                    params![now(), src.name, t.3, t.5],
-                )?;
-                Ok(())
-            })?;
-            tidy(&root, &t.4);
-            Ok(())
-        })();
-        match result {
-            Ok(()) => n += 1,
-            Err(e) => held.push(json!({"path": format!("{} / {}", src.name, t.3), "why": e.to_string()})),
-        }
-    }
-    library::regroup(db)?;
-    library::regroup_similar(db)?;
-    crate::albums::sync(db)?;
-    crate::events::recompute(db, false)?;
-    Ok(json!({"restored": n, "held": held, "finished": true}))
-}
-
-pub fn empty(db: &Db, expected: i64, allow_last: bool) -> Result<Value> {
-    let srcs = sources(db)?;
-    let roots: HashMap<i64, Option<PathBuf>> = srcs.iter().map(|(i, s)| (*i, drives::root(&s.volume, &s.rel, true))).collect();
-    let rows: Vec<(i64, i64, i64, i64, String, i64, Option<String>, String)> = db.with(|c| {
-        let mut stmt = c.prepare("SELECT id, file, item, source, rel, size, full, trash_rel FROM trash WHERE status='moved' ORDER BY id")?;
-        let v = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
-            .filter_map(|r| r.ok())
-            .collect();
-        Ok(v)
-    })?;
-    let rows: Vec<_> = rows.into_iter().filter(|t| roots.get(&t.3).and_then(|r| r.as_ref()).is_some()).collect();
-    let safe = still_copied(db, &rows.iter().map(|t| (t.0, t.1, t.2, t.3, t.4.clone(), t.5, t.6.clone(), String::new())).collect::<Vec<_>>(), &roots)?;
-    let rows: Vec<_> = rows.into_iter().filter(|t| allow_last || safe.contains(&t.0)).collect();
-    if rows.len() as i64 != expected {
-        return Err(Error::msg("To Delete changed since you looked. Check the new total and try again."));
-    }
-    if rows.is_empty() {
-        return Err(Error::msg("Nothing to delete."));
-    }
-    let mut held = Vec::new();
-    let mut n = 0;
-    for t in rows {
-        let src = &srcs[&t.3];
-        let Some(root) = src_root(src) else {
-            held.push(json!({"why": "The drive isn't plugged in"}));
-            continue;
-        };
-        let result = (|| -> Result<()> {
-            if !drives::inside(&t.7, TRASH) || t.7.split('/').any(|p| p == "..") {
-                return Err(Error::msg("It isn't in the To Delete folder"));
-            }
-            let path = within(&root, &t.7)?;
-            let st = fs::symlink_metadata(&path)?;
-            if !st.is_file() || st.len() as i64 != t.5 {
-                return Err(Error::msg("The file in To Delete isn't the one that was moved there"));
-            }
-            if !allow_last {
-                let one = vec![(t.0, t.1, t.2, t.3, t.4.clone(), t.5, t.6.clone(), String::new())];
-                if still_copied(db, &one, &roots)?.is_empty() {
-                    return Err(Error::msg("Its other copy is gone"));
-                }
-            }
-            db.with(|c| {
-                c.execute("UPDATE trash SET status='emptying' WHERE id=?1", [t.0])?;
-                Ok(())
-            })?;
-            if let Err(e) = fs::remove_file(&path) {
-                db.with(|c| {
-                    c.execute("UPDATE trash SET status='moved' WHERE id=?1", [t.0])?;
-                    Ok(())
-                })?;
-                return Err(e.into());
-            }
-            db.tx(|c| {
-                c.execute("UPDATE trash SET status='emptied' WHERE id=?1", [t.0])?;
-                c.execute("DELETE FROM files WHERE id=?1 AND state='trashed'", [t.1])?;
-                c.execute(
-                    "INSERT INTO log(at,action,drive,path,size,detail) VALUES(?1,'Deleted for good',?2,?3,?4,'')",
-                    params![now(), src.name, t.4, t.5],
-                )?;
-                Ok(())
-            })?;
-            tidy(&root, &t.7);
-            Ok(())
-        })();
-        match result {
-            Ok(()) => n += 1,
-            Err(e) => held.push(json!({"path": t.4, "why": e.to_string()})),
-        }
-    }
-    library::regroup(db)?;
-    library::regroup_similar(db)?;
-    crate::albums::sync(db)?;
-    crate::events::recompute(db, false)?;
-    Ok(json!({"deleted": n, "held": held, "finished": true}))
-}
-
-fn tidy(root: &Path, trash_rel: &str) {
-    let mut d = Path::new(trash_rel).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    while !d.is_empty() && drives::inside(&d, TRASH) {
-        if fs::remove_dir(root.join(&d)).is_err() {
+    let mut back: HashSet<i64> = HashSet::new();
+    let mut stuck: HashSet<i64> = HashSet::new();
+    rows.sort_by_key(|t| (t.item, t.file != t.item)); // the photo first, then its video
+    for t in &rows {
+        if work.stopped() {
             break;
         }
-        d = Path::new(&d).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        if stuck.contains(&t.item) {
+            work.step(0);
+            continue; // keep a photo and its video together
+        }
+        let drive = name_of(&srcs, t.source);
+        match restore_one(db, t, root_of(&srcs, t.source), drive) {
+            Ok(()) => {
+                back.insert(t.item);
+            }
+            Err(e) => {
+                stuck.insert(t.item);
+                held.push(json!({"id": t.item, "path": format!("{drive} / {}", t.rel), "why": plain(e).to_string()}));
+            }
+        }
+        work.step(t.size);
+    }
+    settle(db)?;
+    Ok(json!({"restored": back.len(), "held": held.iter().take(200).collect::<Vec<_>>(), "held_count": held.len(), "stopped": work.stopped()}))
+}
+
+fn restore_one(db: &Db, t: &Trashed, root: Option<PathBuf>, drive: &str) -> Result<()> {
+    let root = root.ok_or_else(|| Error::msg(AWAY))?;
+    let src = within(&root, &t.trash_rel)?;
+    if let Some(parent) = root.join(&t.rel).parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let dst = within(&root, &t.rel)?;
+    let set = |status: &str| db.with(|c| Ok(c.execute("UPDATE trash SET status=?1 WHERE id=?2", params![status, t.id])?));
+    set("restoring")?;
+    if let Err(e) = rename_new(&src, &dst) {
+        set("moved")?;
+        return Err(e.into());
+    }
+    db.tx(|c| {
+        c.execute("UPDATE trash SET status='restored' WHERE id=?1", [t.id])?;
+        c.execute("UPDATE files SET state='ok', decision=CASE WHEN parent IS NULL THEN 'keep' END WHERE id=?1", [t.file])?;
+        log(c, "Restored", drive, &t.rel, t.size, "")?;
+        Ok(())
+    })?;
+    tidy(&root, &src);
+    Ok(())
+}
+
+/// Delete what is in To Delete for good. `copies` and `last` are the totals that were shown, as
+/// photos and videos; None for `last` leaves everything without another copy alone.
+pub fn empty(db: &Db, copies: i64, last: Option<i64>, work: &Work) -> Result<Value> {
+    let srcs = sources(db)?;
+    let rows = trashed(db)?;
+    let safe = still_copied(db, &srcs, &rows)?;
+    let mut items: HashMap<i64, Vec<Trashed>> = HashMap::new();
+    let mut order = Vec::new();
+    for t in rows {
+        if !items.contains_key(&t.item) {
+            order.push(t.item);
+        }
+        items.entry(t.item).or_default().push(t);
+    }
+    items.retain(|_, files| files.iter().all(|t| root_of(&srcs, t.source).is_some()));
+    let is_last = |files: &[Trashed]| files.iter().any(|t| !safe.contains(&t.id));
+    let n_last = items.values().filter(|f| is_last(f)).count() as i64;
+    if items.len() as i64 - n_last != copies || last.is_some_and(|n| n != n_last) {
+        return Err(Error::msg("To Delete changed since you looked. Check the new total and try again."));
+    }
+    let queue: Vec<(Vec<Trashed>, bool)> = order
+        .iter()
+        .filter_map(|id| items.remove(id))
+        .map(|files| {
+            let l = is_last(&files);
+            (files, l)
+        })
+        .filter(|(_, l)| last.is_some() || !l)
+        .collect();
+    if queue.is_empty() {
+        return Err(Error::msg("Nothing to delete."));
+    }
+    work.start("Deleting for good", queue.len());
+    let mut held = Vec::new();
+    let mut checked = HashMap::new();
+    let (mut deleted, mut bytes) = (0, 0);
+    'items: for (files, approved_last) in &queue {
+        if work.stopped() {
+            break;
+        }
+        let drive = name_of(&srcs, files[0].source);
+        // Check every file of the item before touching the first one.
+        let mut ready = Vec::new();
+        for t in files {
+            match check_gone(db, t, &srcs, *approved_last, &mut checked, work) {
+                Ok((root, path)) => ready.push((t, root, path)),
+                Err(e) => {
+                    held.push(json!({"id": t.item, "path": format!("{drive} / {}", t.rel), "why": plain(e).to_string()}));
+                    work.step(0);
+                    continue 'items;
+                }
+            }
+        }
+        let size: i64 = files.iter().map(|t| t.size).sum();
+        let mut all = true;
+        for (t, root, path) in ready {
+            if let Err(e) = delete_one(db, t, &root, &path, drive, *approved_last) {
+                held.push(json!({"id": t.item, "path": format!("{drive} / {}", t.rel), "why": plain(e).to_string()}));
+                all = false;
+                break;
+            }
+        }
+        if all {
+            deleted += 1;
+            bytes += size;
+        }
+        work.step(if all { size } else { 0 });
+    }
+    settle(db)?;
+    Ok(json!({"deleted": deleted, "bytes": bytes, "held": held.iter().take(200).collect::<Vec<_>>(), "held_count": held.len(), "stopped": work.stopped()}))
+}
+
+/// The last look before a file is gone for good.
+fn check_gone(
+    db: &Db,
+    t: &Trashed,
+    srcs: &Sources,
+    approved_last: bool,
+    checked: &mut HashMap<i64, String>,
+    work: &Work,
+) -> Result<(PathBuf, PathBuf)> {
+    if !drives::inside(&t.trash_rel, TRASH) || t.trash_rel == TRASH {
+        return Err(Error::msg("It isn't in the To Delete folder"));
+    }
+    let root = root_of(srcs, t.source).ok_or_else(|| Error::msg(AWAY))?;
+    let path = within(&root, &t.trash_rel)?;
+    let st = fs::symlink_metadata(&path)?;
+    if !st.is_file() || st.len() as i64 != t.size || t.mtime.is_some_and(|m| m != mtime_ns(&st)) {
+        return Err(Error::msg("The file in To Delete isn't the one that was moved there"));
+    }
+    if approved_last {
+        return Ok((root, path));
+    }
+    let full = t.full.as_deref().ok_or_else(|| Error::msg("It was never compared with another copy"))?;
+    if work.hash(&path)? != full {
+        return Err(Error::msg("The file in To Delete isn't the one that was moved there"));
+    }
+    for copy in copies_of(db, full)? {
+        let Some(copy_root) = root_of(srcs, copy.source) else { continue };
+        if let Ok((_, other, digest)) = verify(&copy, &copy_root, checked, work) {
+            if digest == full && !same_file(&st, &other) {
+                return Ok((root, path));
+            }
+        }
+    }
+    Err(Error::msg(if work.stopped() { "Stopped before it was checked" } else { "Its other copy is gone or has changed" }))
+}
+
+fn delete_one(db: &Db, t: &Trashed, root: &Path, path: &Path, drive: &str, approved_last: bool) -> Result<()> {
+    let set = |status: &str| db.with(|c| Ok(c.execute("UPDATE trash SET status=?1 WHERE id=?2", params![status, t.id])?));
+    set("emptying")?;
+    if let Err(e) = fs::remove_file(path) {
+        set("moved")?;
+        return Err(e.into());
+    }
+    db.tx(|c| {
+        c.execute("UPDATE trash SET status='emptied' WHERE id=?1", [t.id])?;
+        c.execute("DELETE FROM files WHERE id=?1 AND state='trashed'", [t.file])?;
+        let detail = if approved_last { "No other copy, approved" } else { "Another copy was checked" };
+        log(c, "Deleted for good", drive, &t.rel, t.size, detail)?;
+        Ok(())
+    })?;
+    tidy(root, path);
+    Ok(())
+}
+
+/// Remove folders in To Delete that are now empty. Folders with anything in them stay.
+fn tidy(root: &Path, file: &Path) {
+    let top = root.join(TRASH);
+    let mut dir = file.parent();
+    while let Some(d) = dir.filter(|d| d.starts_with(&top)) {
+        if fs::remove_dir(d).is_err() {
+            break;
+        }
+        dir = d.parent();
     }
 }
