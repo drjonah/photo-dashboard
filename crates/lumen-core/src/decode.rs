@@ -52,9 +52,9 @@ pub fn write_jpeg(path: &Path, img: &RgbImage, quality: u8) -> std::io::Result<(
 
 #[cfg(target_os = "macos")]
 fn decode_imageio(path: &Path, max_px: u32) -> Option<RgbImage> {
-    use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFURL, CFURLPathStyle};
+    use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFURL, CFURLPathStyle, CGPoint, CGRect, CGSize};
     use objc2_core_graphics::{
-        CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, CGPoint, CGRect, CGSize,
+        CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
     };
     use objc2_image_io::CGImageSource;
     use std::ffi::CString;
@@ -62,7 +62,7 @@ fn decode_imageio(path: &Path, max_px: u32) -> Option<RgbImage> {
     let c = CString::new(path.to_str()?).ok()?;
     let url = unsafe { CFURL::with_file_system_path(None, Some(&cf_string(path.to_str()?)), CFURLPathStyle::CFURLPOSIXPathStyle, false)? };
     let _ = c;
-    let source = CGImageSource::with_url(&url, None)?;
+    let source = unsafe { CGImageSource::with_url(&url, None) }?;
     let max = CFNumber::new_i32(max_px.max(1) as i32);
     let yes = CFBoolean::new(true);
     let keys: [&CFString; 3] = unsafe {

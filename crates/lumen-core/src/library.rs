@@ -272,7 +272,7 @@ pub fn apply_rules(db: &Db, source: i64) -> Result<()> {
             let p = keep.iter().any(|k| drives::inside(&d, k));
             c.execute(
                 "UPDATE files SET protected=?1, decision=CASE WHEN ?1 AND decision='delete' THEN NULL ELSE decision END WHERE source=?2 AND dir=?3 AND state='ok'",
-                params![p as i64, p as i64, source, d],
+                params![p as i64, source, d],
             )?;
         }
         Ok(())

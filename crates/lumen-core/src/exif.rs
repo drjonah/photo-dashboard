@@ -264,10 +264,6 @@ fn tiff_tags(b: &[u8]) -> Tags {
     };
     let ifd0 = u32_at(4).unwrap_or(0) as usize;
     parse_ifd(b, ifd0, 0, le, &u16_at, &u32_at, &mut out);
-    if let (Some(lat), Some(ns)) = (out.lat, ()) {
-        let _ = ns;
-        let _ = lat;
-    }
     out
 }
 

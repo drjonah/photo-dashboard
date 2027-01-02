@@ -420,9 +420,9 @@ fn rename_all(db: &Db, plan: &[(FileRow, PathBuf, &str)], item: &FileRow, root: 
             }
             return Err(e.into());
         }
-        done.push((*tid, f.clone(), path.clone(), dst));
+        done.push((tid, f.clone(), path.clone(), dst));
         db.tx(|c| {
-            c.execute("UPDATE trash SET status='moved' WHERE id=?1", [*tid])?;
+            c.execute("UPDATE trash SET status='moved' WHERE id=?1", [tid])?;
             c.execute("UPDATE files SET state='trashed' WHERE id=?1", [f.id])?;
             let detail = if *reason == "copy" { "Another copy was checked" } else { "No other copy, approved" };
             c.execute(
