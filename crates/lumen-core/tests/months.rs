@@ -52,6 +52,15 @@ fn each_month_says_how_much_is_left_and_opens_to_just_that() {
 }
 
 #[test]
+fn a_photo_known_only_by_its_year_is_not_put_in_january() {
+    let (_tmp, e) = with(&["2024-01", "2024-01"]);
+    e.db.with(|c| Ok(c.execute("UPDATE files SET taken='2024-01-01T00:00:00', dated='folder-year' WHERE id=2", [])?)).unwrap();
+    assert_eq!(months(&e), [("2024-01".into(), 1, 1, 0), ("2024".into(), 1, 1, 0)]);
+    assert_eq!(ids(&e, "rest", json!({"month": "2024-01"})), [1]);
+    assert_eq!(ids(&e, "rest", json!({"month": "2024"})), [2]);
+}
+
+#[test]
 fn a_protected_photo_is_not_something_to_go_through() {
     let (_tmp, e) = with(&["2024-07", "2024-07"]);
     decide(&e.db, &[1], Some("later"), false).unwrap();

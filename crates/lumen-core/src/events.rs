@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+use crate::dates::DAY_KNOWN;
 use crate::db::Db;
 use crate::error::Result;
 use crate::library::ONE;
@@ -210,7 +211,7 @@ pub fn group(mut photos: Vec<Photo>) -> Value {
 fn load(db: &Db) -> Result<Vec<Photo>> {
     db.with(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT id, taken, city, region, country, lat, lon, kind, name FROM files WHERE {ONE} ORDER BY taken, id"
+            "SELECT id, taken, city, region, country, lat, lon, kind, name FROM files WHERE {ONE} AND {DAY_KNOWN} ORDER BY taken, id"
         ))?;
         let mut photos = Vec::new();
         for r in stmt.query_map([], |r| {
@@ -239,7 +240,7 @@ fn signature(db: &Db) -> Result<String> {
     db.with(|c| {
         let mut h = Sha256::new();
         let mut stmt = c.prepare(&format!(
-            "SELECT id, taken, city, lat, lon, state FROM files WHERE {ONE} ORDER BY id"
+            "SELECT id, taken, city, lat, lon, state FROM files WHERE {ONE} AND {DAY_KNOWN} ORDER BY id"
         ))?;
         for r in stmt.query_map([], |r| {
             Ok(format!(

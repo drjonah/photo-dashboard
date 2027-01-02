@@ -34,8 +34,9 @@ impl Fx {
             put(&dir.join("IMG_1.MOV"), &[b'v'; 400], T + later);
             let id = fx.engine.add_drive(dir, None).unwrap()["id"].as_i64().unwrap();
             fx.engine.scan_blocking(id).unwrap();
-            // As long as the clip of a real one.
+            // As long as the clip of a real one, and with the date a camera writes.
             fx.sql(|c| c.execute("UPDATE files SET duration=2 WHERE kind='video'", []).unwrap());
+            fx.sql(|c| c.execute("UPDATE files SET dated=NULL", []).unwrap());
             library::bundle(&fx.engine.db, id, "").unwrap();
         }
         library::regroup(&fx.engine.db).unwrap();
@@ -172,6 +173,17 @@ fn a_video_from_another_moment_is_not_a_clip() {
     assert!(video.parent.is_some());
     assert!(fx.pile("live").is_empty());
     assert_eq!(fx.mark(video.id), 0);
+}
+
+#[test]
+fn a_guessed_date_is_not_enough() {
+    let fx = Fx::new(1, 0);
+    let clip = fx.row(1, "IMG_1.MOV").id;
+    for name in ["IMG_1.JPG", "IMG_1.MOV"] {
+        fx.sql(|c| c.execute("UPDATE files SET dated=CASE WHEN name=?1 THEN 'folder-day' END", [name]).unwrap());
+        assert!(fx.pile("live").is_empty());
+        assert_eq!(fx.mark(clip), 0);
+    }
 }
 
 #[test]

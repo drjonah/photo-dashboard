@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use crate::dates;
 use crate::db::Db;
 use crate::drives;
 use crate::error::{Error, Result};
@@ -20,15 +21,16 @@ pub const ONE: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND is_
 pub const OPEN: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND protected=0 AND decision IS NULL";
 /// Put aside to decide later, so it is in no other pile.
 const LATER: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND protected=0 AND decision='later'";
-/// The month a photo was taken in, or nothing when its date isn't known.
-const MONTH: &str = "CASE WHEN taken GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]*' THEN substr(taken,1,7) ELSE '' END";
+/// The month a photo was taken in, only the year when no more is known, or nothing when its date isn't known.
+const MONTH: &str = "CASE WHEN dated='folder-year' THEN substr(taken,1,4) WHEN taken GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]*' THEN substr(taken,1,7) ELSE '' END";
 const LIVE_MAX: f64 = 6.0;
 
 /// The clip of a live photo that can go while the photo stays. A short video with the same name can
-/// also come from another camera, so both have to be from the same moment.
+/// also come from another camera, so both have to be from the same moment, and say so
+/// themselves: a guessed date can be the same for everything in a folder.
 pub const CLIP: &str = "state='ok' AND parent IS NOT NULL AND kind='video' AND protected=0 AND EXISTS (SELECT 1 FROM files p
   WHERE p.id=files.parent AND p.state='ok' AND p.kind='photo' AND p.decision IS NOT 'delete'
-    AND abs(strftime('%s', p.taken)-strftime('%s', files.taken))<=10)";
+    AND p.dated IS NULL AND files.dated IS NULL AND abs(strftime('%s', p.taken)-strftime('%s', files.taken))<=10)";
 /// Clips waiting to be deleted. With the whole photo staged, its clip is a part of that.
 pub const STAGED_CLIP: &str = "state='ok' AND parent IS NOT NULL AND decision='delete' AND EXISTS (SELECT 1 FROM files p
   WHERE p.id=files.parent AND p.state='ok' AND p.decision IS NOT 'delete')";
@@ -74,6 +76,8 @@ pub struct FileRow {
     pub kind: String,
     pub shot: i64,
     pub taken: Option<String>,
+    /// Where `taken` comes from when it is a guess. See `dates`.
+    pub dated: Option<String>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration: Option<f64>,
@@ -104,6 +108,12 @@ pub struct FileRow {
     pub placeholder: Option<String>,
 }
 
+impl FileRow {
+    pub fn moment(&self) -> Option<String> {
+        dates::moment(self.taken.clone(), self.dated.as_deref(), self.mtime)
+    }
+}
+
 pub fn file_from_row(r: &rusqlite::Row) -> rusqlite::Result<FileRow> {
     Ok(FileRow {
         id: r.get("id")?,
@@ -119,6 +129,7 @@ pub fn file_from_row(r: &rusqlite::Row) -> rusqlite::Result<FileRow> {
         kind: r.get("kind")?,
         shot: r.get("shot")?,
         taken: r.get("taken")?,
+        dated: r.get("dated")?,
         width: r.get("width")?,
         height: r.get("height")?,
         duration: r.get("duration")?,
@@ -153,7 +164,7 @@ pub fn file_from_row(r: &rusqlite::Row) -> rusqlite::Result<FileRow> {
 pub fn public(r: &FileRow) -> Value {
     json!({
         "id": r.id, "source": r.source, "dir": r.dir, "name": r.name, "kind": r.kind,
-        "taken": r.taken, "width": r.width, "height": r.height, "duration": r.duration,
+        "taken": r.taken, "dated": r.dated, "width": r.width, "height": r.height, "duration": r.duration,
         "live": r.live, "edited": r.edited, "shot": r.shot, "camera": r.camera,
         "lat": r.lat, "lon": r.lon, "copies": r.copies, "is_extra": r.is_extra,
         "safe_extra": r.safe_extra, "keeper": r.keeper, "decision": r.decision,
@@ -199,7 +210,7 @@ pub fn bundle(db: &Db, source: i64, folder: &str) -> Result<()> {
                 if let Some(caps) = edit_re().captures(&stem) {
                     let orig_stem = format!("IMG_{}", &caps[2]);
                     if let Some(orig) = only(&orig_stem, &["photo"]) {
-                        if orig.taken == r.taken {
+                        if orig.moment() == r.moment() {
                             parent.insert(r.id, orig.id);
                             edited.insert(orig.id);
                         }
@@ -336,11 +347,13 @@ pub fn regroup(db: &Db) -> Result<()> {
 
 fn pick_keepers(c: &Connection, members: &[FileRow]) -> Result<()> {
     let mut position = HashMap::new();
+    let mut top: HashMap<i64, String> = HashMap::new();
     {
-        let mut stmt = c.prepare("SELECT id, position FROM sources")?;
-        for r in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
-            let (id, pos) = r?;
+        let mut stmt = c.prepare("SELECT id, position, rel FROM sources")?;
+        for r in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get(2)?)))? {
+            let (id, pos, rel) = r?;
             position.insert(id, pos);
+            top.insert(id, rel);
         }
     }
     let mut chosen = HashMap::new();
@@ -374,6 +387,8 @@ fn pick_keepers(c: &Connection, members: &[FileRow]) -> Result<()> {
                 m.id != *chosen.get(&full).unwrap_or(&-1),
                 -(covers as i64),
                 m.protected == 0,
+                // Deleting the copy that knows the date would lose it.
+                !dates::tells_the_day(m, top.get(&m.source).map_or("", String::as_str)),
                 *position.get(&m.source).unwrap_or(&999),
                 m.rel.len() as i64,
                 m.rel.clone(),
@@ -399,12 +414,13 @@ pub fn regroup_similar(db: &Db) -> Result<()> {
     static ONE_AT_A_TIME: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock();
     let (prints, films, before) = db.with(|c| {
-        let mut stmt = c.prepare(&format!("SELECT id, phash, similar, taken, kind, duration FROM files WHERE {ITEM} AND phash IS NOT NULL"))?;
+        let mut stmt = c.prepare(&format!("SELECT id, phash, similar, taken, kind, duration, dated, mtime FROM files WHERE {ITEM} AND phash IS NOT NULL"))?;
         let (mut prints, mut films) = (Vec::new(), Vec::new());
         let mut before: HashMap<i64, i64> = HashMap::new();
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
-            let (id, phash, taken): (i64, String, Option<String>) = (r.get(0)?, r.get(1)?, r.get(3)?);
+            let (id, phash): (i64, String) = (r.get(0)?, r.get(1)?);
+            let taken = dates::moment(r.get(3)?, r.get::<_, Option<String>>(6)?.as_deref(), r.get(7)?);
             if r.get::<_, String>(4)? == "video" {
                 films.extend(Film::parse(id, &phash, r.get(5)?, taken.as_deref()));
             } else {
@@ -616,9 +632,9 @@ pub fn similar_group(db: &Db, gid: i64) -> Result<Value> {
                 m.kind == "video" && m.camera.is_none(), // sent or exported, and not the recording itself
                 m.live == 0,
                 m.edited != 0,
+                m.dated.is_some(), // one that says when it was taken
                 -m.item_size, // same dimensions: the less compressed one
-                *position.get(&m.source).unwrap_or(&999),
-                (m.rel.len(), m.rel.clone()),
+                (*position.get(&m.source).unwrap_or(&999), m.rel.len(), m.rel.clone()),
             )
         };
         let keep = rows.iter().min_by_key(|m| rank(m)).unwrap();
@@ -662,10 +678,10 @@ pub fn mark_similar_others(db: &Db, key: &str) -> Result<i64> {
 
 fn alike(a: &FileRow, b: &FileRow, how: Alike) -> bool {
     let both = if a.kind == "video" {
-        let film = |r: &FileRow| Film::parse(r.id, r.phash.as_deref()?, r.duration, r.taken.as_deref());
+        let film = |r: &FileRow| Film::parse(r.id, r.phash.as_deref()?, r.duration, r.moment().as_deref());
         film(a).zip(film(b)).map(|(a, b)| a.alike(&b, how))
     } else {
-        let print = |r: &FileRow| Print::parse(r.id, r.phash.as_deref()?, r.taken.as_deref());
+        let print = |r: &FileRow| Print::parse(r.id, r.phash.as_deref()?, r.moment().as_deref());
         print(a).zip(print(b)).map(|(a, b)| a.alike(&b, how))
     };
     both.unwrap_or(false)
@@ -747,7 +763,7 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
         args.push(V::Text(from.into()));
     }
     if let Some(to) = f.get("to").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-        where_.push("substr(taken,1,10)<=?".into());
+        where_.push(format!("{}<=?", dates::LAST_DAY));
         args.push(V::Text(to.into()));
     }
     if let Some(month) = f.get("month").and_then(|v| v.as_str()) {
@@ -795,6 +811,7 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
         let keys = crate::browse::on_this_day_keys(day);
         where_.push(format!("substr(taken,6,5) IN ({})", keys.iter().map(|(m, d)| format!("'{m:02}-{d:02}'")).collect::<Vec<_>>().join(",")));
         where_.push("substr(taken,1,4)<?".into());
+        where_.push(dates::DAY_KNOWN.into());
         args.push(V::Text(day.year().to_string()));
     }
     if let Some(min) = f.get("min_size").and_then(|v| v.as_i64()).filter(|n| *n > 0) {
@@ -854,7 +871,8 @@ pub fn grid_of(db: &Db, ids: &[i64]) -> Result<Value> {
 fn lay_out(db: &Db, w: &str, args: Vec<rusqlite::types::Value>, order: &str) -> Result<Value> {
     db.read(|c| {
         let mut stmt = c.prepare(&format!(
-            "SELECT id, source, width, height, kind, live, fav, shot, protected, decision, copies, similar IS NOT NULL AND is_extra=0, duration, phash, substr(taken,1,10), city, {BYTES}, parent IS NOT NULL FROM files WHERE {w} ORDER BY {order}"
+            "SELECT id, source, width, height, kind, live, fav, shot, protected, decision, copies, similar IS NOT NULL AND is_extra=0, duration, phash, {}, city, {BYTES}, parent IS NOT NULL FROM files WHERE {w} ORDER BY {order}",
+            dates::KNOWN_PART
         ))?;
         let (mut ids, mut src, mut ratio, mut flags, mut color) = (vec![], vec![], vec![], vec![], vec![]);
         let mut secs = serde_json::Map::new();

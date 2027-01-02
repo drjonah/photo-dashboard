@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS files(
   phash TEXT, similar INTEGER,
   city TEXT, region TEXT, country TEXT, labels TEXT, ocr TEXT,
   fav INTEGER NOT NULL DEFAULT 0, albums TEXT NOT NULL DEFAULT '',
-  placeholder TEXT, blurhash TEXT,
+  placeholder TEXT, blurhash TEXT, dated TEXT,
   UNIQUE(source, rel));
 CREATE INDEX IF NOT EXISTS f_full ON files(full);
 CREATE INDEX IF NOT EXISTS f_quick ON files(quick);
@@ -48,7 +48,7 @@ CREATE INDEX IF NOT EXISTS h_batch ON history(batch);
 CREATE TABLE IF NOT EXISTS trash(
   id INTEGER PRIMARY KEY, file INTEGER NOT NULL, item INTEGER NOT NULL, source INTEGER NOT NULL,
   rel TEXT NOT NULL, trash_rel TEXT NOT NULL, size INTEGER NOT NULL, full TEXT,
-  reason TEXT NOT NULL, status TEXT NOT NULL, at TEXT NOT NULL);
+  reason TEXT NOT NULL, status TEXT NOT NULL, at TEXT NOT NULL, mtime INTEGER);
 CREATE INDEX IF NOT EXISTS t_status ON trash(status);
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, drive TEXT NOT NULL,
@@ -265,17 +265,21 @@ fn migrate(conn: &Connection) -> Result<()> {
         ("albums", "TEXT NOT NULL DEFAULT ''"),
         ("placeholder", "TEXT"),
         ("blurhash", "TEXT"),
+        ("dated", "TEXT"),
     ] {
         if !have.contains(col) {
             conn.execute(&format!("ALTER TABLE files ADD COLUMN {col} {kind}"), [])?;
         }
+    }
+    if conn.prepare("SELECT mtime FROM trash").is_err() {
+        conn.execute("ALTER TABLE trash ADD COLUMN mtime INTEGER", [])?;
     }
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS f_similar ON files(similar);
          CREATE INDEX IF NOT EXISTS f_taken ON files(taken);
          CREATE INDEX IF NOT EXISTS f_camera ON files(camera);
          CREATE INDEX IF NOT EXISTS f_when ON files(taken DESC, id DESC);
-         UPDATE files SET taken=strftime('%Y-%m-%dT%H:%M:%S', mtime/1000000000, 'unixepoch') WHERE taken IS NULL OR taken='';",
+         UPDATE files SET dated='file', taken=strftime('%Y-%m-%dT%H:%M:%S', mtime/1000000000, 'unixepoch', 'localtime') WHERE taken IS NULL OR taken='';",
     )?;
     Ok(())
 }

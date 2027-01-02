@@ -524,8 +524,8 @@ fn rename_all(db: &Db, plan: &[Step], item_id: i64, root: &Path, drive: &str) ->
             let (trash_rel, dst) = free_name(root, &f.rel)?;
             let tid = db.with(|c| {
                 c.execute(
-                    "INSERT INTO trash(file,item,source,rel,trash_rel,size,full,reason,status,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'moving',?9)",
-                    params![f.id, item_id, f.source, f.rel, trash_rel, f.size, f.full, step.reason, now()],
+                    "INSERT INTO trash(file,item,source,rel,trash_rel,size,full,reason,status,at,mtime) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'moving',?9,?10)",
+                    params![f.id, item_id, f.source, f.rel, trash_rel, f.size, f.full, step.reason, now(), f.mtime],
                 )?;
                 Ok(c.last_insert_rowid())
             })?;

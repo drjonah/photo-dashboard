@@ -134,6 +134,7 @@ fn scan_inner(db: &Db, thumbs: &Thumbs, sid: i64, ctl: &ScanCtl, progress: &mut 
         library::bundle(db, sid, d)?;
     }
     confirm(db, ctl, progress)?;
+    crate::dates::settle(db)?;
     library::regroup(db)?;
     fingerprint(db, thumbs, ctl, progress)?;
     library::regroup_similar(db)?;
@@ -293,11 +294,11 @@ fn read_new(
         // A changed file starts over: its old hash, decision and group are dropped.
         db.tx(|c| {
             let mut put = c.prepare_cached(
-                "INSERT INTO files(source,rel,dir,name,ext,size,mtime,quick,kind,shot,taken,width,height,duration,camera,lat,lon,meta)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
+                "INSERT INTO files(source,rel,dir,name,ext,size,mtime,quick,kind,shot,taken,width,height,duration,camera,lat,lon,meta,dated)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
                  ON CONFLICT(source,rel) DO UPDATE SET
                    size=excluded.size, mtime=excluded.mtime, quick=excluded.quick, kind=excluded.kind,
-                   shot=excluded.shot, taken=excluded.taken, width=excluded.width, height=excluded.height,
+                   shot=excluded.shot, taken=excluded.taken, dated=excluded.dated, width=excluded.width, height=excluded.height,
                    duration=excluded.duration, camera=excluded.camera, lat=excluded.lat, lon=excluded.lon,
                    meta=excluded.meta, placeholder=NULL, full=NULL, phash=NULL, similar=NULL,
                    city=NULL, region=NULL, country=NULL, labels=NULL, ocr=NULL,
@@ -310,7 +311,7 @@ fn read_new(
                 let ext = ext_of(Path::new(name));
                 put.execute(params![
                     sid, rel, folder, name, ext, *size as i64, mtime, quick, media::kind_of(&ext), i.shot as i64,
-                    i.taken, i.width, i.height, i.duration, i.camera, i.lat, i.lon, META
+                    i.taken, i.width, i.height, i.duration, i.camera, i.lat, i.lon, META, i.dated
                 ])?;
                 forget_place.execute(params![sid, rel])?;
                 dirs.insert(folder.to_string());
@@ -348,8 +349,8 @@ fn reread(db: &Db, sid: i64, root: &Path, ctl: &ScanCtl, progress: &mut impl FnM
                 let i = exif::info(&path, &ext, mtime);
                 db.with(|c| {
                     c.execute(
-                        "UPDATE files SET camera=?1, lat=?2, lon=?3, shot=?4, width=?5, height=?6, taken=?7, duration=?8, meta=?9 WHERE id=?10",
-                        params![i.camera, i.lat, i.lon, i.shot as i64, i.width, i.height, i.taken, i.duration, META, id],
+                        "UPDATE files SET camera=?1, lat=?2, lon=?3, shot=?4, width=?5, height=?6, taken=?7, duration=?8, meta=?9, dated=?10 WHERE id=?11",
+                        params![i.camera, i.lat, i.lon, i.shot as i64, i.width, i.height, i.taken, i.duration, META, i.dated, id],
                     )?;
                     c.execute("DELETE FROM places WHERE file=?1", [id])?;
                     Ok(())

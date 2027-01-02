@@ -367,9 +367,10 @@ impl Engine {
 
     fn drive_index(&self) -> Result<DriveIndex> {
         self.db.read(|c| {
-            let mut stmt = c.prepare("SELECT id, name, size, quick, taken FROM files WHERE state='ok'")?;
+            let mut stmt = c.prepare("SELECT id, name, size, quick, taken, dated, mtime FROM files WHERE state='ok'")?;
             let rows = stmt.query_map([], |r| {
-                Ok(DriveFile { id: r.get(0)?, name: r.get(1)?, size: r.get::<_, i64>(2)? as u64, quick: r.get(3)?, taken: r.get(4)? })
+                let taken = crate::dates::moment(r.get(4)?, r.get::<_, Option<String>>(5)?.as_deref(), r.get(6)?);
+                Ok(DriveFile { id: r.get(0)?, name: r.get(1)?, size: r.get::<_, i64>(2)? as u64, quick: r.get(3)?, taken })
             })?;
             Ok(DriveIndex::new(rows.collect::<rusqlite::Result<_>>()?))
         })

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, facePic, fileUrl, pic, type Item } from "./api";
-import { bytes, clock, count, date, num, place, seconds, short } from "./format";
+import { basis, bytes, clock, count, date, num, place, seconds, when, within } from "./format";
 import { act, ADVANCE, AUTOPLAY, decide, favorite, go, lastSeen, look, say, setView, state, undo, useAsk, usePref, useStore, viewing, type Viewing } from "./store";
 import { Editable, Icon, IconButton, Menu, MenuItem, useKeys } from "./ui";
 import { PhoneViewer } from "./PhoneViewer";
@@ -113,7 +113,7 @@ function Open({ ids, at, next, same }: Viewing) {
       <header data-tauri-drag-region>
         <IconButton icon="back" label="Back" onClick={close} />
         <div className="viewer-title" data-tauri-drag-region>
-          <b>{item ? [item.taken ? short(item.taken) : "No date", item.taken && clock(item.taken)].filter(Boolean).join(", ") : ""}</b>
+          <b>{item ? when(item, true) : ""}</b>
           <small>{item && place(item)}</small>
         </div>
         <span className="viewer-at">{num(at + 1)} of {num(ids.length)}</span>
@@ -197,7 +197,6 @@ function Details({ item, names }: { item: Item; names?: { id: number }[] }) {
     go(page);
   };
   const d = date(item.taken);
-  const ymd = item.taken?.slice(0, 10);
   const mp = item.width && item.height ? (item.width * item.height) / 1e6 : 0;
   return (
     <>
@@ -207,7 +206,7 @@ function Details({ item, names }: { item: Item; names?: { id: number }[] }) {
       </p>
       {item.why && <p className="why"><Icon name="idea" size={15} />{item.why}</p>}
       <dl>
-        {d && <><dt>Taken</dt><dd><button className="link" onClick={() => jump("library", { from: ymd, to: ymd })}>{d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</button><br />{clock(item.taken)}</dd></>}
+        {d && <><dt>Taken</dt><dd><button className="link" onClick={() => jump("library", within(item))}>{item.dated ? when(item) : d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</button><br />{item.dated ? <small className="muted">No date in the file. Guessed from {basis(item.dated)}.</small> : clock(item.taken)}</dd></>}
         {item.city && <><dt>Place</dt><dd><button className="link" onClick={() => jump("library", { city: item.city! })}>{place(item)}</button></dd></>}
         {item.camera && <><dt>Camera</dt><dd><button className="link" onClick={() => jump("library", { camera: item.camera! })}>{item.camera}</button></dd></>}
         {item.people.length > 0 && <><dt>People</dt><dd className="faces"><Faces item={item} /></dd></>}

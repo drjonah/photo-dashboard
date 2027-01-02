@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 /// Raise when more details are read, so a rescan fills them in for known files.
 /// 3: GPS hemisphere, local file times, rotated sizes, RAW and native video details.
-pub const META: i64 = 3;
+/// 4: whether the date is a guess, and dates in XMP.
+pub const META: i64 = 4;
 
 const SCREENS: &[(u32, u32)] = &[
     (640, 960), (640, 1136), (750, 1334), (828, 1792), (1080, 1920), (1125, 2436),
@@ -26,6 +27,8 @@ pub struct Info {
     pub height: Option<i64>,
     pub duration: Option<f64>,
     pub taken: Option<String>,
+    /// Set when `taken` is a guess. See `dates`.
+    pub dated: Option<&'static str>,
     pub shot: bool,
     pub camera: Option<String>,
     pub lat: Option<f64>,
@@ -42,6 +45,7 @@ pub fn info(path: &Path, ext: &str, mtime_ns: i64) -> Info {
     };
     if d.taken.is_none() {
         d.taken = Some(mtime_iso(mtime_ns));
+        d.dated = Some(crate::dates::FILE); // a better guess follows once its copies are known
     }
     d
 }
@@ -131,7 +135,8 @@ fn photo_info(path: &Path, ext: &str) -> Info {
         width: w,
         height: h,
         duration: None,
-        taken: ex.datetime_original.clone().or(ex.datetime.clone()),
+        taken: ex.datetime_original.clone().or(ex.digitized.clone()).or_else(|| xmp_date(&b)).or(ex.datetime.clone()),
+        dated: None,
         shot,
         camera: ex.model.clone().or(ex.make.clone()),
         lat,
@@ -148,6 +153,7 @@ fn video_info(path: &Path) -> Info {
         height: v.height,
         duration: v.duration,
         taken: v.taken,
+        dated: None,
         shot: shot_name().is_match(name) || v.replaykit,
         camera: v.model,
         lat,
@@ -213,6 +219,7 @@ struct Tags {
     model: Option<String>,
     datetime: Option<String>,
     datetime_original: Option<String>,
+    digitized: Option<String>,
     user_comment: String,
     lat: Option<f64>,
     lon: Option<f64>,
@@ -298,7 +305,7 @@ fn parse_ifd(
             }
         } else if tag == 0x0112 && depth == 0 {
             out.orientation = u16_at(p + 8).unwrap_or(1);
-        } else if matches!(tag, 0x010F | 0x0110 | 0x0132 | 0x9003 | 0x9286) {
+        } else if matches!(tag, 0x010F | 0x0110 | 0x0132 | 0x9003 | 0x9004 | 0x9286) {
             let end = at.saturating_add(ln.min(200)).min(b.len());
             if at < b.len() {
                 let s = String::from_utf8_lossy(&b[at..end])
@@ -313,6 +320,7 @@ fn parse_ifd(
                     0x0110 => out.model = Some(s),
                     0x0132 => out.datetime = exif_date(&s),
                     0x9003 => out.datetime_original = exif_date(&s),
+                    0x9004 => out.digitized = exif_date(&s),
                     0x9286 => out.user_comment = s,
                     _ => {}
                 }
@@ -346,6 +354,16 @@ fn exif_date(s: &str) -> Option<String> {
     chrono::NaiveDateTime::parse_from_str(t, "%Y:%m:%d %H:%M:%S")
         .ok()
         .map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string())
+}
+
+/// Apps that drop the EXIF block often leave the date in XMP, as an element or an attribute.
+fn xmp_date(b: &[u8]) -> Option<String> {
+    ["exif:DateTimeOriginal", "photoshop:DateCreated"].iter().find_map(|key| {
+        let rest = &b[find_slice(b, key.as_bytes())? + key.len()..];
+        let skip = if rest.starts_with(b">") { 1 } else { 2 };
+        let text = std::str::from_utf8(rest.get(skip..skip + 19)?).ok()?;
+        chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S").ok().map(|_| text.to_string())
+    })
 }
 
 fn find_slice(b: &[u8], pat: &[u8]) -> Option<usize> {

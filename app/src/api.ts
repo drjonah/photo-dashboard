@@ -54,6 +54,8 @@ export type Item = {
   dir: string;
   kind: "photo" | "video";
   taken: string | null;
+  /** What the date is guessed from, when the photo doesn't say. */
+  dated: string | null;
   width: number | null;
   height: number | null;
   duration: number | null;

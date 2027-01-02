@@ -19,8 +19,8 @@ export function seconds(s: number): string {
 
 /** Photo times have no time zone. They are shown as the clock read where the photo was taken. */
 export function date(s: string | null | undefined): Date | null {
-  const m = s?.match(/^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d))?)?/);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0)) : null;
+  const m = s?.match(/^(\d{4})(?:-(\d\d))?(?:-(\d\d))?(?:T(\d\d):(\d\d)(?::(\d\d))?)?/);
+  return m ? new Date(+m[1], +(m[2] ?? 1) - 1, +(m[3] ?? 1), +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0)) : null;
 }
 
 const fmt = (o: Intl.DateTimeFormatOptions) => {
@@ -30,18 +30,42 @@ const fmt = (o: Intl.DateTimeFormatOptions) => {
 const thisYear = new Date().getFullYear();
 const dayNow = fmt({ weekday: "long", month: "long", day: "numeric" });
 const dayThen = fmt({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
+/** A day, or only "2019" or "2019-07" when no more than that is known. */
 export const day = (s: string | null) => {
+  if (s && s.length < 8) return `Sometime in ${month(s)}`;
   const d = date(s);
   return d?.getFullYear() === thisYear ? dayNow(d) : dayThen(d);
 };
 const monthFmt = fmt({ month: "long", year: "numeric" });
-export const month = (s: string | null) => monthFmt(date(s));
+export const month = (s: string | null) => (s?.length === 4 ? s : monthFmt(date(s)));
 const monthNameFmt = fmt({ month: "long" });
 export const monthName = (s: string | null) => monthNameFmt(date(s));
 const time = fmt({ hour: "numeric", minute: "2-digit" });
 export const clock = (s: string | null) => time(date(s));
 const shortFmt = fmt({ month: "short", day: "numeric", year: "numeric" });
 export const short = (s: string | null) => shortFmt(date(s));
+
+type Dated = { taken: string | null; dated: string | null };
+/** As much of the date as is known: a day, a month or a year. */
+const known = (i: Dated) => i.taken!.slice(0, i.dated === "folder-year" ? 4 : i.dated === "folder-month" ? 7 : 10);
+/** When a photo was taken. A guess says so, and doesn't pretend to know the time. */
+export function when(i: Dated, time = false): string {
+  if (!i.taken) return "No date";
+  if (!i.dated) return time ? `${short(i.taken)}, ${clock(i.taken)}` : short(i.taken);
+  const part = known(i);
+  return part.length < 10 ? day(part) : `About ${short(part)}`;
+}
+/** The first and last day it can be from. */
+export function within(i: Dated): { from: string; to: string } {
+  const part = known(i);
+  const d = date(part)!;
+  if (part.length === 4) return { from: `${part}-01-01`, to: `${part}-12-31` };
+  return { from: iso(d), to: part.length === 7 ? iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)) : part };
+}
+/** What a guess is based on. The name or folder can be that of an exact copy. */
+export const basis = (dated: string) =>
+  dated.startsWith("name") ? "a file name" : dated.startsWith("folder") ? "a folder name" : "when the file was last changed";
+
 const monthDayFmt = fmt({ month: "long", day: "numeric" });
 export const monthDay = (d: Date) => monthDayFmt(d);
 export const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
