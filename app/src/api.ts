@@ -17,6 +17,7 @@ export type Filter = {
   fav?: boolean;
   album?: number;
   event?: number;
+  person?: number;
   /** Leave screenshots out, unless something is searched for. */
   hide_shots?: boolean;
   day?: string;
@@ -73,6 +74,8 @@ export type Item = {
   album_list: { id: number; name: string }[];
   labels: string[];
   text: string;
+  /** The faces in it, from left to right. */
+  people: { face: number; person: number | null; name: string | null }[];
   /** Why it is suggested for deletion, when it is. */
   why: string | null;
   parts: { id: number; name: string; kind: string; size: number }[];
@@ -81,7 +84,7 @@ export type Item = {
 };
 
 /** A photo inside a group of copies or lookalikes. */
-export type Member = Omit<Item, "drive" | "connected" | "original" | "state" | "album_list" | "labels" | "text" | "why" | "parts" | "copies_list" | "alike_items"> & {
+export type Member = Omit<Item, "drive" | "connected" | "original" | "state" | "album_list" | "labels" | "text" | "people" | "why" | "parts" | "copies_list" | "alike_items"> & {
   keeper: number;
   /** Why it is the one to keep, or what it does worse. */
   reason?: string | null;
@@ -110,6 +113,9 @@ export type Sum = { count: number; bytes: number };
 export type Pile = "dup" | "sim" | "shot" | "ideas" | "rest";
 export type Album = { id: number; name: string; count: number; covers: number[] };
 
+/** Someone in the photos. Without a name, `maybe` is who it could be. */
+export type Person = { id: number; name: string | null; count: number; face: number; hidden: boolean; maybe: string | null };
+
 export type State = {
   rev: number;
   drives: Drive[];
@@ -121,15 +127,18 @@ export type State = {
   albums: Album[];
   favorites: number;
   trips: number;
+  people: number;
   analysis_left: number;
   sample: boolean;
 };
 
 /** Kept with the library. What only matters to the window is a `Pref` instead. */
 export type Settings = { similar: "strict" | "normal" | "loose"; read_on_connect: boolean; library_shots: boolean; previews: number };
-export type Settled = { values: Settings; home: string; version: string; space: { small: number; large: number; index: number; model: number; free: number | null } };
+export type Settled = { values: Settings; home: string; version: string; space: { small: number; large: number; index: number; models: number; free: number | null } };
 
 export type Job = { label: string; done: number; total: number; bytes: number; read: number };
+/** A model that has to be downloaded first, and how much of it is here. */
+export type Model = { on: boolean; ready: boolean; working: boolean; got: number; size: number; error: string | null };
 /** A phone on the cable. `left` is how many photos still have to be compared with the drives. */
 export type Phone = { name: string; locked: boolean; stage: "found" | "reading" | "ready" | "failed"; rev: number; count: number | null; left: number; why: string | null };
 export type PhonePlace = "only" | "alike" | "drive" | "checking";
@@ -164,8 +173,10 @@ export type Pulse = {
   queue: number[];
   job: Job | null;
   index: { running: boolean; paused: boolean; done: number; total: number };
-  /** The model for searching by what photos look like, and how much of it is here. */
-  meaning: { on: boolean; ready: boolean; working: boolean; got: number; size: number; error: string | null };
+  /** For searching by what photos look like. */
+  meaning: Model;
+  /** For telling people apart. */
+  people: Model;
 };
 
 export type Trip = { id: number; kind: "trip" | "event"; name: string; start: string; end: string; place: string | null; country: string | null; cover: number; count: number };
@@ -235,6 +246,13 @@ export const api = {
   deleteAlbum: (id: number) => call<void>("albums_delete", { id }),
   addToAlbum: (id: number, ids: number[]) => call<void>("albums_add", { id, ids }),
   removeFromAlbum: (id: number, ids: number[]) => call<void>("albums_remove", { id, ids }),
+  usePeople: (on: boolean) => call<void>("use_people", { on }),
+  people: () => call<Person[]>("people_list"),
+  /** Returns who it is now, which is someone else when the name was taken. */
+  namePerson: (id: number, name: string) => call<number>("people_name", { id, name }),
+  nameFace: (face: number, name: string) => call<number>("people_name_face", { face, name }),
+  notPerson: (id: number, ids: number[]) => call<void>("people_not", { id, ids }),
+  hidePerson: (id: number, on: boolean) => call<void>("people_hide", { id, on }),
   phoneOpen: () => call<void>("phone_open"),
   phoneGrid: (show: PhoneShow, kind: PhoneKind, sort: Sort) => call<PhoneGrid>("phone_grid", { show, kind, sort }),
   phoneItem: (id: number) => call<PhoneItem>("phone_item", { id }),
@@ -246,4 +264,5 @@ export const api = {
 
 /** A picture of a photo or video: 480 for grids, 2048 to look at, 4096 when zoomed in. */
 export const pic = (id: number, px: 480 | 2048 | 4096 = 480) => convertFileSrc(`${id}/${px}`, "lumen");
+export const facePic = (face: number) => convertFileSrc(`face/${face}`, "lumen");
 export const fileUrl = (path: string) => convertFileSrc(path);

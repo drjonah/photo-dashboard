@@ -72,7 +72,7 @@ pub fn learn(db: &Db) -> Result<()> {
         let mut rows = stmt.query([])?;
         let mut out = Known { rows: vec![], gone: vec![] };
         while let Some(r) = rows.next()? {
-            if let Some(v) = meaning::unpack(r.get_ref(0)?.as_blob().unwrap_or_default()) {
+            if let Some(v) = meaning::unpack::<DIM>(r.get_ref(0)?.as_blob().unwrap_or_default()) {
                 out.rows.extend(v);
                 out.gone.push(r.get(1)?);
             }
@@ -164,7 +164,7 @@ impl Known {
             let mut all = stmt.query([])?;
             while let Some(r) = all.next()? {
                 let quick: String = r.get(0)?;
-                let Some(v) = open.contains(&quick).then(|| meaning::unpack(r.get_ref(1).ok()?.as_blob().ok()?)).flatten() else { continue };
+                let Some(v) = open.contains(&quick).then(|| meaning::unpack::<DIM>(r.get_ref(1).ok()?.as_blob().ok()?)).flatten() else { continue };
                 keys.push(quick);
                 rows.extend(v);
                 if keys.len() == AT_ONCE {

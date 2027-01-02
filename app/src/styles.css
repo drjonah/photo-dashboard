@@ -452,3 +452,21 @@ section:first-child > .log-day { margin-top: 4px; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---- people ---- */
+.people { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 26px 16px; padding-top: 8px; }
+.person { position: relative; display: grid; justify-items: center; align-content: start; gap: 1px; min-width: 0; text-align: center; }
+.person > button:first-child { width: 116px; height: 116px; margin-bottom: 7px; border-radius: 50%; overflow: hidden; background: var(--up); }
+.person > button:first-child:hover img { filter: brightness(1.1); }
+.person img, .faces img { width: 100%; height: 100%; object-fit: cover; }
+.person .editable { margin: 0; max-width: 100%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.person .link { font-size: 12px; }
+.person .icon-btn { position: absolute; top: 0; right: calc(50% - 64px); width: 24px; height: 24px; border-radius: 50%; background: var(--up2); opacity: 0; }
+.person:hover .icon-btn, .person .icon-btn:focus-visible { opacity: 1; }
+.editable.hint { color: var(--mute); font-weight: 400; }
+.faces { display: grid; gap: 6px; }
+.faces > div { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.faces > div > button:first-child { width: 34px; height: 34px; border-radius: 50%; overflow: hidden; background: var(--up); flex: none; opacity: 1; }
+.faces .editable { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.faces .icon-btn { width: 24px; height: 24px; margin-left: auto; opacity: 0; }
+.faces > div:hover .icon-btn, .faces .icon-btn:focus-visible { opacity: 1; }

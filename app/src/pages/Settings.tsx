@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { api, type Pulse, type Settings as Values, type Settled } from "../api";
+import { api, type Model, type Pulse, type Settings as Values, type Settled } from "../api";
 import { bytes, num } from "../format";
 import { Page } from "../Page";
 import { act, ADVANCE, AUTOPLAY, pulse, START, state, STREETS, useAsk, usePref, useStore } from "../store";
@@ -61,9 +61,28 @@ export function Settings() {
           </Row>
         </Section>
 
-        <Section title="Search">
+        <Section title="Search and people">
           <Analysis left={s.analysis_left} index={p?.index} />
-          {p && <Meaning m={p.meaning} />}
+          {p && (
+            <>
+              <Extra
+                name="Search by description"
+                m={p.meaning}
+                on="Describe a photo in any search, such as a dog on the beach. Suggestions learn from what you delete"
+                off="Find photos by describing them, and get suggestions that learn from you"
+                ask="This deletes the model."
+                use={api.useMeaning}
+              />
+              <Extra
+                name="People"
+                m={p.people}
+                on="Photos are grouped by face, and a name works in any search"
+                off="Group photos by who is in them"
+                ask="This forgets every face and name."
+                use={api.usePeople}
+              />
+            </>
+          )}
         </Section>
 
         <Section title="Space on this Mac">
@@ -121,18 +140,18 @@ function Analysis({ left, index }: { left: number; index?: Pulse["index"] }) {
   );
 }
 
-/** Searching by what a photo looks like needs a model, which is only fetched when asked for. */
-function Meaning({ m }: { m: Pulse["meaning"] }) {
-  const use = (on: boolean) => act(() => api.useMeaning(on));
-  const note = m.ready ? "On. Describe a photo in any search, such as a dog on the beach. Suggestions learn from what you delete"
+/** Something that needs a model, which is only fetched when asked for. */
+function Extra({ name, m, on, off, ask, use }: { name: string; m: Model; on: string; off: string; ask: string; use: (on: boolean) => Promise<void> }) {
+  const turn = (to: boolean) => act(() => use(to));
+  const note = m.ready ? `On. ${on}`
     : m.working ? (m.got < m.size ? `Downloading, ${bytes(m.got)} of ${bytes(m.size)}` : "Almost ready")
-    : (m.error ?? `Find photos by describing them, and get suggestions that learn from you. Needs a ${bytes(m.size)} download, then runs on this Mac`);
+    : (m.error ?? `${off}. Needs a ${bytes(m.size)} download, then runs on this Mac`);
   return (
     <>
-      <Row name="Search by description" note={note} bad={!!m.error && !m.working}>
-        {m.ready ? <Confirm ask="This deletes the model." yes="Turn off" onYes={() => use(false)}>Turn off</Confirm>
-          : m.working ? <button className="btn" onClick={() => use(false)}>Cancel</button>
-          : <button className="btn" onClick={() => use(true)}>{m.error ? "Try again" : "Turn on"}</button>}
+      <Row name={name} note={note} bad={!!m.error && !m.working}>
+        {m.ready ? <Confirm ask={ask} yes="Turn off" onYes={() => turn(false)}>Turn off</Confirm>
+          : m.working ? <button className="btn" onClick={() => turn(false)}>Cancel</button>
+          : <button className="btn" onClick={() => turn(true)}>{m.error ? "Try again" : "Turn on"}</button>}
       </Row>
       {m.working && <i className="bar wide"><b style={{ width: `${(m.got / m.size) * 100}%` }} /></i>}
     </>
@@ -140,7 +159,7 @@ function Meaning({ m }: { m: Pulse["meaning"] }) {
 }
 
 function Space({ space }: Pick<Settled, "space">) {
-  const parts: [string, string, number][] = [["rest", "Small previews", space.small], ["shot", "Large previews", space.large], ["dup", "Index", space.index], ["other", "Search model", space.model]];
+  const parts: [string, string, number][] = [["rest", "Small previews", space.small], ["shot", "Large previews", space.large], ["dup", "Index", space.index], ["other", "Models", space.models]];
   const all = parts.reduce((n, [, , b]) => n + b, 0);
   return (
     <div className="space">

@@ -3,7 +3,9 @@
 use serde_json::{json, Value};
 use std::path::Path;
 
+use crate::decode::RgbImage;
 use crate::error::{Error, Result};
+use crate::facenet::Point;
 use crate::recommend::Quality;
 
 /// Most of a picture's labels are guesses. Keep the likely ones.
@@ -141,6 +143,99 @@ fn macos(path: &Path, kind: &str) -> Result<Seen> {
     }
 }
 
+/// A face, and where its parts are in the picture.
+pub struct Found {
+    /// Left, top, width and height, as shares of the picture's.
+    pub place: [f64; 4],
+    /// Eyes, nose and corners of the mouth, in pixels, from the left of the picture to the right.
+    pub points: [Point; 5],
+    /// How clear it is, from 0 to 1.
+    pub clear: f64,
+}
+
+/// The faces in a photo, with the picture they were found in. None when it can't be opened.
+pub fn faces(path: &Path) -> Result<Option<(RgbImage, Vec<Found>)>> {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| {
+        let Some(image) = crate::decode::mac::photo(path, 2048) else {
+            std::fs::File::open(path)?;
+            return Ok(None);
+        };
+        let found = find_faces(&image)?;
+        // Most of the work is saved when there is nobody.
+        let pixels = if found.is_empty() { None } else { crate::decode::mac::to_rgb(&image) };
+        Ok(pixels.map(|p| (p, found)))
+    });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn find_faces(image: &objc2_core_graphics::CGImage) -> Result<Vec<Found>> {
+    use objc2::rc::Retained;
+    use objc2::AllocAnyThread;
+    use objc2_core_foundation::CGSize;
+    use objc2_core_graphics::CGImage;
+    use objc2_foundation::{NSArray, NSDictionary};
+    use objc2_vision::{VNDetectFaceCaptureQualityRequest, VNDetectFaceLandmarksRequest, VNFaceLandmarkRegion2D, VNFaceObservationAccepting, VNImageRequestHandler};
+
+    let size = CGSize::new(CGImage::width(Some(image)) as f64, CGImage::height(Some(image)) as f64);
+    // Vision counts from the bottom of the picture up.
+    let points = |region: Retained<VNFaceLandmarkRegion2D>| -> Vec<Point> {
+        let (n, first) = unsafe { (region.pointCount(), region.pointsInImageOfSize(size)) };
+        // The points belong to the region, which is still here.
+        (0..n).map(|i| unsafe { first.add(i).read() }).map(|p| [p.x as f32, (size.height - p.y) as f32]).collect()
+    };
+    unsafe {
+        let handler = VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), image, &NSDictionary::new());
+        let parts = VNDetectFaceLandmarksRequest::new();
+        handler
+            .performRequests_error(&NSArray::from_retained_slice(&[Retained::into_super(Retained::into_super(parts.clone()))]))
+            .map_err(|e| Error::msg(e.to_string()))?;
+        let Some(seen) = parts.results().filter(|r| !r.is_empty()) else { return Ok(vec![]) };
+        let clear = VNDetectFaceCaptureQualityRequest::new();
+        clear.setInputFaceObservations(Some(&seen));
+        handler
+            .performRequests_error(&NSArray::from_retained_slice(&[Retained::into_super(Retained::into_super(clear.clone()))]))
+            .map_err(|e| Error::msg(e.to_string()))?;
+        let rated = clear.results();
+        Ok(seen
+            .iter()
+            .filter_map(|face| {
+                let marks = face.landmarks()?;
+                let eyes = [points(marks.leftEye()?), points(marks.rightEye()?)];
+                let points = five(eyes, &points(marks.noseCrest()?), &points(marks.outerLips()?))?;
+                let id = face.uuid();
+                let same = rated.iter().flat_map(|r| r.iter()).find(|r| r.uuid() == id);
+                let b = face.boundingBox();
+                Some(Found {
+                    place: [b.origin.x, 1.0 - b.origin.y - b.size.height, b.size.width, b.size.height],
+                    points,
+                    clear: same.and_then(|r| Some(r.faceCaptureQuality()?.doubleValue())).unwrap_or(0.0),
+                })
+            })
+            .collect())
+    }
+}
+
+/// The five points the face model goes by, from the outlines of the eyes, nose and mouth. Works
+/// whichever way the head is turned.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn five(eyes: [Vec<Point>; 2], nose: &[Point], lips: &[Point]) -> Option<[Point; 5]> {
+    let middle = |p: &[Point]| -> Option<Point> { (!p.is_empty()).then(|| [0, 1].map(|i| p.iter().map(|p| p[i]).sum::<f32>() / p.len() as f32)) };
+    let (a, b, mouth) = (middle(&eyes[0])?, middle(&eyes[1])?, middle(lips)?);
+    let down = [mouth[0] - (a[0] + b[0]) / 2.0, mouth[1] - (a[1] + b[1]) / 2.0];
+    // From the face's left side to its right side, as seen in the picture.
+    let right = [down[1], -down[0]];
+    let along = |p: &Point, way: Point| p[0] * way[0] + p[1] * way[1];
+    let (left_eye, right_eye) = if along(&a, right) <= along(&b, right) { (a, b) } else { (b, a) };
+    let far = |p: &[Point], way: Point| p.iter().copied().max_by(|a, b| along(a, way).total_cmp(&along(b, way)));
+    Some([left_eye, right_eye, far(nose, down)?, far(lips, right.map(|v| -v))?, far(lips, right)?])
+}
+
 pub fn labels_text(labels: &Value) -> String {
     labels
         .as_array()
@@ -150,4 +245,27 @@ pub fn labels_text(labels: &Value) -> String {
         .map(|n| n.replace('_', " "))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_parts_of_a_face_are_told_apart_whichever_way_it_is_turned() {
+        let upright = [[30.0, 30.0], [70.0, 30.0], [50.0, 50.0], [35.0, 75.0], [65.0, 75.0]];
+        for turn in [0.0f32, 1.5, 3.1, -1.5] {
+            let (sin, cos) = turn.sin_cos();
+            let at = |p: Point| [p[0] * cos - p[1] * sin, p[0] * sin + p[1] * cos];
+            let want = upright.map(at);
+            let eye = |p: Point| vec![at([p[0] - 5.0, p[1]]), at([p[0] + 5.0, p[1]])];
+            let nose = [at([50.0, 35.0]), want[2]];
+            let lips = [want[4], at([50.0, 80.0]), want[3], at([50.0, 70.0])];
+            // Given in either order.
+            for eyes in [[eye(upright[0]), eye(upright[1])], [eye(upright[1]), eye(upright[0])]] {
+                let got = five(eyes, &nose, &lips).unwrap();
+                assert!(got.iter().flatten().zip(want.iter().flatten()).all(|(a, b)| (a - b).abs() < 0.01), "{got:?}");
+            }
+        }
+    }
 }
