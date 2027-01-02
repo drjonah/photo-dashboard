@@ -2,11 +2,13 @@ use lumen_phone::copy::{check_space, copy_item};
 use lumen_phone::folder::FolderPhone;
 use lumen_phone::hash::quick_file;
 use lumen_phone::items::{group, Item};
+use lumen_phone::jobs::{copy_all, match_all};
 use lumen_phone::matching::{DriveFile, DriveIndex, Match};
 use lumen_phone::remove::remove_copied;
 use lumen_phone::{Error, Phone, PhoneFile, PhoneInfo, Result};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use tempfile::{tempdir, TempDir};
 
 fn phone(files: &[(&str, &[u8])]) -> (TempDir, FolderPhone) {
@@ -206,4 +208,77 @@ fn matches_drive_copies() {
     assert_eq!(index.find(&p, &files[0]).unwrap(), Match::OnDrive(vec![1]));
     assert_eq!(index.find(&p, &files[1]).unwrap(), Match::LooksAlike(vec![2]));
     assert_eq!(index.find(&p, &files[2]).unwrap(), Match::PhoneOnly);
+}
+
+#[test]
+fn unplugging_keeps_finished_copies() {
+    struct Pulled(FolderPhone, std::cell::Cell<u32>);
+    impl Phone for Pulled {
+        fn info(&self) -> Result<PhoneInfo> {
+            self.0.info()
+        }
+        fn files(&self) -> Result<Vec<PhoneFile>> {
+            self.0.files()
+        }
+        fn thumbnail(&self, id: &str, n: u32) -> Result<Vec<u8>> {
+            self.0.thumbnail(id, n)
+        }
+        fn read(&self, id: &str, off: u64, len: u64) -> Result<Vec<u8>> {
+            self.0.read(id, off, len)
+        }
+        fn download(&self, id: &str, dir: &Path, name: &str) -> Result<()> {
+            self.1.set(self.1.get() + 1);
+            if self.1.get() > 1 {
+                return Err(Error::Unplugged);
+            }
+            self.0.download(id, dir, name)
+        }
+        fn delete(&self, _: &[String]) -> Result<Vec<String>> {
+            unreachable!()
+        }
+    }
+    let (_d, inner) = phone(&[("100APPLE/A.JPG", b"a"), ("100APPLE/B.JPG", b"b"), ("100APPLE/C.JPG", b"c")]);
+    let p = Pulled(inner, Default::default());
+    let dest = tempdir().unwrap();
+    let mut last = (0, 0);
+    let got = copy_all(&p, &items(&p), dest.path(), &AtomicBool::new(false), |d, t| last = (d, t));
+    assert_eq!(got.receipts.len(), 1);
+    assert!(got.receipts[0].path.is_file());
+    assert!(matches!(got.stopped, Some(Error::Unplugged)));
+    assert_eq!(last, (1, 3));
+}
+
+#[test]
+fn one_bad_photo_does_not_end_the_copy_and_stop_does() {
+    let (_d, inner) = phone(&[("100APPLE/A.JPG", b"aa"), ("100APPLE/B.JPG", b"x")]);
+    // Truncating to "x" ruins A and leaves B intact.
+    let p = Flaky { inner, truncate: true };
+    let dest = tempdir().unwrap();
+    let got = copy_all(&p, &items(&p), dest.path(), &AtomicBool::new(false), |_, _| {});
+    assert_eq!((got.receipts.len(), got.failed.len()), (1, 1));
+    assert!(got.stopped.is_none());
+    let none = copy_all(&p, &items(&p), dest.path(), &AtomicBool::new(true), |_, _| panic!("stopped"));
+    assert!(none.receipts.is_empty());
+}
+
+#[test]
+fn live_photo_is_on_a_drive_only_with_its_clip() {
+    let (d, p) = phone(LIVE);
+    let row = |id, name: &str| {
+        let path = d.path().join("100APPLE").join(name);
+        DriveFile {
+            id,
+            name: name.into(),
+            size: path.metadata().unwrap().len(),
+            quick: Some(quick_file(&path).unwrap()),
+            taken: None,
+        }
+    };
+    let find = |rows| {
+        let mut got = Vec::new();
+        match_all(&p, &items(&p), &DriveIndex::new(rows), &AtomicBool::new(false), |_, m| got.push(m)).unwrap();
+        got
+    };
+    assert_eq!(find(vec![row(1, "IMG_0001.HEIC")]), [Match::PhoneOnly]);
+    assert_eq!(find(vec![row(1, "IMG_0001.HEIC"), row(2, "IMG_0001.MOV")]), [Match::OnDrive(vec![1, 2])]);
 }

@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::ptr::NonNull;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -341,6 +341,50 @@ impl MacPhone {
     }
 }
 
+#[derive(Default)]
+struct Listing {
+    queue: Vec<Retained<ICCameraItem>>,
+    seen: HashSet<usize>,
+    table: HashMap<String, Retained<ICCameraFile>>,
+    out: Vec<PhoneFile>,
+}
+
+thread_local! {
+    static LISTING: RefCell<HashMap<String, Listing>> = RefCell::default();
+}
+
+const STEP: usize = 500;
+
+fn list_step(dev: String, mut l: Listing, tx: Sender<Result<Vec<PhoneFile>>>) {
+    for _ in 0..STEP {
+        let Some(item) = l.queue.pop() else {
+            let old = with_main(|m| m.files.insert(dev, l.table));
+            drop(old);
+            let _ = tx.send(Ok(l.out));
+            return;
+        };
+        if !l.seen.insert(Retained::as_ptr(&item) as usize) {
+            continue;
+        }
+        let Ok(f) = item.downcast::<ICCameraFile>() else { continue };
+        l.queue.extend(unsafe { f.sidecarFiles() }.map(|a| a.to_vec()).unwrap_or_default());
+        let desc = describe(&f);
+        // Two files behind one id could delete the wrong photo.
+        if l.table.insert(desc.id.clone(), f).is_some() {
+            let _ = tx.send(Err(Error::Device(format!("two files are both named {}", desc.id))));
+            return;
+        }
+        l.out.push(desc);
+    }
+    // The framework's objects can't cross threads, so they wait on this one.
+    LISTING.with(|t| t.borrow_mut().insert(dev.clone(), l));
+    DispatchQueue::main().exec_async(move || {
+        if let Some(l) = LISTING.with(|t| t.borrow_mut().remove(&dev)) {
+            list_step(dev, l, tx);
+        }
+    });
+}
+
 fn bytes(d: *mut NSData, e: *mut NSError) -> Result<Vec<u8>> {
     match (message(e), unsafe { d.as_ref() }) {
         (Some(e), _) => Err(Error::Device(e)),
@@ -354,37 +398,15 @@ impl Phone for MacPhone {
         self.device(info)
     }
 
+    /// Describes files in short steps, so a large library doesn't freeze the window.
     fn files(&self) -> Result<Vec<PhoneFile>> {
+        let (tx, rx) = channel();
         let dev = self.id.clone();
-        let (out, clash) = self.device(move |d| unsafe {
-            let mut table = HashMap::new();
-            let mut out = Vec::new();
-            let mut clash = None;
-            let mut seen = HashSet::new();
-            let mut queue: Vec<Retained<ICCameraItem>> = d.mediaFiles().map(|a| a.to_vec()).unwrap_or_default();
-            queue.reverse();
-            while let Some(item) = queue.pop() {
-                if !seen.insert(Retained::as_ptr(&item) as usize) {
-                    continue;
-                }
-                let Ok(f) = item.downcast::<ICCameraFile>() else { continue };
-                queue.extend(f.sidecarFiles().map(|a| a.to_vec()).unwrap_or_default());
-                let desc = describe(&f);
-                if table.insert(desc.id.clone(), f).is_some() {
-                    clash = Some(desc.id.clone());
-                } else {
-                    out.push(desc);
-                }
-            }
-            let old = with_main(|m| m.files.insert(dev, table));
-            drop(old);
-            (out, clash)
+        self.device(move |d| {
+            let queue = unsafe { d.mediaFiles() }.map(|a| a.to_vec()).unwrap_or_default();
+            list_step(dev, Listing { queue, ..Listing::default() }, tx);
         })?;
-        // Two files behind one id could delete the wrong photo.
-        if let Some(id) = clash {
-            return Err(Error::Device(format!("two files are both named {id}")));
-        }
-        Ok(out)
+        self.wait(rx, Duration::from_secs(300))
     }
 
     fn thumbnail(&self, id: &str, max_pixels: u32) -> Result<Vec<u8>> {

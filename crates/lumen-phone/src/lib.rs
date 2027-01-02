@@ -8,6 +8,7 @@ pub mod copy;
 pub mod folder;
 pub mod hash;
 pub mod items;
+pub mod jobs;
 #[cfg(target_os = "macos")]
 pub mod mac;
 pub mod matching;

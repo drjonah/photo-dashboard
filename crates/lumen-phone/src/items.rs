@@ -4,10 +4,10 @@
 //! `IMG_E0001.JPG` and the edit notes `IMG_0001.AAE` are one item.
 
 use crate::PhoneFile;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     /// The id of the main file.
     pub id: String,

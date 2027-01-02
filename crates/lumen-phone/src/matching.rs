@@ -3,7 +3,7 @@
 //! A phone file never counts as the copy that makes a drive file safe to delete.
 
 use crate::hash::quick_phone;
-use crate::items::split_name;
+use crate::items::{split_name, Item};
 use crate::{Phone, PhoneFile, Result};
 use chrono::NaiveDateTime;
 use serde::Serialize;
@@ -46,6 +46,24 @@ impl DriveIndex {
             by_stem.entry(split_name(&f.name).0.to_uppercase()).or_default().push(i);
         }
         Self { files, by_size, by_stem }
+    }
+
+    /// A photo is on a drive only if all its parts are. Edit notes don't count.
+    pub fn find_item(&self, phone: &dyn Phone, item: &Item) -> Result<Match> {
+        let mut same = Vec::new();
+        let mut alike = Vec::new();
+        for f in item.files.iter().filter(|f| split_name(&f.name).1 != "aae") {
+            match self.find(phone, f)? {
+                Match::OnDrive(ids) => same.extend(ids),
+                Match::LooksAlike(ids) => alike.extend(ids),
+                Match::PhoneOnly => return Ok(Match::PhoneOnly),
+            }
+        }
+        Ok(match (same.is_empty(), alike.is_empty()) {
+            (_, false) => Match::LooksAlike(alike),
+            (false, true) => Match::OnDrive(same),
+            (true, true) => Match::PhoneOnly,
+        })
     }
 
     /// Reads from the phone only when a drive file has the same size.
