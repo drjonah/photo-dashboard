@@ -12,11 +12,13 @@ const paths = {
   map: "M3 5.2l4.7-1.7 4.6 1.7L17 3.5v11.3l-4.7 1.7-4.6-1.7L3 16.5zM7.7 3.5v11.3M12.3 5.2v11.3",
   copies: "M7 7h9.5v9.5H7zM13 7V3.5H3.5V13H7",
   similar: "M7.5 15a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12.5 15a5 5 0 1 0 0-10 5 5 0 0 0 0 10z",
+  phone: "M6 2h8v12H6zM9 4.2h2M10 14v4",
   screen: "M6 2.8h8v14.4H6zM9 15h2",
   idea: "M7.5 14.3h5M8.3 17h3.4M7.6 14.3c0-1.9-2.4-2.8-2.4-6a4.8 4.8 0 0 1 9.6 0c0 3.2-2.4 4.1-2.4 6",
   rest: "M3.5 3.5h5v5h-5zM11.5 3.5h5v5h-5zM3.5 11.5h5v5h-5zM11.5 11.5h5v5h-5z",
   trash: "M4 5.5h12M8 5.3V3.5h4v1.8M5.5 5.5l.8 11h7.4l.8-11M8.5 8.5v5M11.5 8.5v5",
   drive: "M3 11h14v5H3zM3 11l2.3-6.5h9.4L17 11M13.7 13.5h.1",
+  gear: "M8.8 4.7L8.9 2.8L11.1 2.8L11.2 4.7L12.9 5.4L14.3 4.1L15.9 5.7L14.6 7.1L15.3 8.8L17.2 8.9L17.2 11.1L15.3 11.2L14.6 12.9L15.9 14.3L14.3 15.9L12.9 14.6L11.2 15.3L11.1 17.2L8.9 17.2L8.8 15.3L7.1 14.6L5.7 15.9L4.1 14.3L5.4 12.9L4.7 11.2L2.8 11.1L2.8 8.9L4.7 8.8L5.4 7.1L4.1 5.7L5.7 4.1L7.1 5.4zM10 12.3a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z",
   search: "M9 14.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM13 13l4 4",
   close: "M5 5l10 10M15 5L5 15",
   back: "M12.5 4.5L7 10l5.5 5.5",
@@ -110,6 +112,10 @@ export function MenuItem({ children, onClick, on, note, danger }: { children: Re
 
 // ---- small pieces ----
 
+export const Switch = ({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) => (
+  <button className="switch" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} />
+);
+
 export function Segments<T extends string>({ value, options, onChange }: { value: T; options: [T, ReactNode][]; onChange: (v: T) => void }) {
   return (
     <div className="segments" role="tablist">
@@ -132,12 +138,28 @@ export function Empty({ icon, title, children }: { icon: IconName; title: string
   );
 }
 
-/** A button that asks once more in place before doing something that can't be taken back. */
-export function Confirm({ children, ask, yes, onYes, className = "btn", disabled }: { children: ReactNode; ask: string; yes: string; onYes: () => void; className?: string; disabled?: boolean }) {
+/** A button that asks once more in place, also when its key `hot` is pressed, before doing something that can't be taken back. */
+export function Confirm({ children, ask, yes, onYes, or, className = "btn", disabled, hot, title }: {
+  children: ReactNode;
+  ask: string;
+  yes: string;
+  onYes: () => void;
+  /** A smaller answer, next to the full one. */
+  or?: { label: string; onYes: () => void };
+  className?: string;
+  disabled?: boolean;
+  hot?: string;
+  title?: string;
+}) {
   const [asking, setAsking] = useState(false);
   // The answer appears under the pointer, so a double click must not give it.
   const [ready, setReady] = useState(false);
   const no = useRef<HTMLButtonElement>(null);
+  useKeys((e) => {
+    if (e.key !== hot || e.metaKey || e.ctrlKey || asking || disabled) return;
+    setAsking(true);
+    return true;
+  }, !!hot);
   useLayoutEffect(() => {
     if (!asking) return;
     no.current?.focus();
@@ -147,17 +169,17 @@ export function Confirm({ children, ask, yes, onYes, className = "btn", disabled
   }, [asking]);
   if (!asking) {
     return (
-      <button className={className} disabled={disabled} onClick={() => setAsking(true)}>
+      <button className={className} disabled={disabled} title={title} onClick={() => setAsking(true)}>
         {children}
       </button>
     );
   }
+  const answer = (f: () => void) => () => ready && (setAsking(false), f());
   return (
     <span className="confirm" onKeyDown={(e) => e.key === "Escape" && setAsking(false)}>
       <span>{ask}</span>
-      <button className="btn danger" onClick={() => ready && (setAsking(false), onYes())}>
-        {yes}
-      </button>
+      <button className="btn danger" onClick={answer(onYes)}>{yes}</button>
+      {or && <button className="btn" onClick={answer(or.onYes)}>{or.label}</button>}
       <button className="btn" ref={no} onClick={() => setAsking(false)}>
         Cancel
       </button>

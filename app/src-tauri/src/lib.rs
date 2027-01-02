@@ -1,6 +1,8 @@
 //! The window around the engine. Every command runs off the main thread, so the app never freezes
 //! while a drive is slow to answer.
 
+mod phone;
+
 use lumen_core::engine::Engine;
 use lumen_core::{albums, browse, default_home, events, export, library, mover, people, sample};
 use serde_json::{json, Value};
@@ -20,7 +22,8 @@ fn open() -> Result<Engine, String> {
     } else {
         Engine::open_app(default_home())
     }?;
-    engine.start_index();
+    phone::watch(&engine);
+    engine.start()?;
     Ok(engine)
 }
 
@@ -97,13 +100,8 @@ async fn extent(app: State<'_, Opened>, filter: Option<Value>) -> Answer {
 }
 
 #[tauri::command]
-async fn review(app: State<'_, Opened>) -> Answer {
-    go(app, |e| mover::summary(&e.db)).await
-}
-
-#[tauri::command]
-async fn trash(app: State<'_, Opened>) -> Answer {
-    go(app, |e| mover::trash_list(&e.db)).await
+async fn staging(app: State<'_, Opened>) -> Answer {
+    go(app, |e| mover::staging(&e.db)).await
 }
 
 #[tauri::command]
@@ -171,18 +169,13 @@ async fn mark_folder(app: State<'_, Opened>, source: i64, dir: String) -> Answer
 // ---- files ----
 
 #[tauri::command]
-async fn move_marked(app: State<'_, Opened>, expected: i64, allow_last: bool, allow_shots: bool) -> Answer {
-    go(app, move |e| e.move_marked(expected, allow_last, allow_shots)).await
-}
-
-#[tauri::command]
 async fn restore(app: State<'_, Opened>, ids: Option<Vec<i64>>) -> Answer {
     go(app, move |e| e.restore(ids.as_deref())).await
 }
 
 #[tauri::command]
-async fn empty_trash(app: State<'_, Opened>, copies: i64, last: Option<i64>) -> Answer {
-    go(app, move |e| e.empty(copies, last)).await
+async fn delete_staged(app: State<'_, Opened>, copies: i64, last: Option<i64>) -> Answer {
+    go(app, move |e| e.delete_staged(copies, last)).await
 }
 
 #[tauri::command]
@@ -284,6 +277,34 @@ async fn use_meaning(app: State<'_, Opened>, on: bool) -> Answer {
     go(app, move |e| Ok(json!(e.use_meaning(on)?))).await
 }
 
+// ---- settings ----
+
+#[tauri::command]
+async fn settings<R: Runtime>(handle: AppHandle<R>, app: State<'_, Opened>) -> Answer {
+    go(app, move |e| {
+        let mut all = e.settings()?;
+        all["version"] = json!(handle.package_info().version.to_string());
+        Ok(all)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn change_settings(app: State<'_, Opened>, change: Value) -> Answer {
+    go(app, move |e| Ok(json!(e.change_settings(&change)?))).await
+}
+
+#[tauri::command]
+async fn clear_previews(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(e.clear_previews()))).await
+}
+
+/// Show the folder with the index and the small pictures.
+#[tauri::command]
+async fn reveal_home(app: State<'_, Opened>) -> Answer {
+    go(app, |e| Ok(json!(export::reveal(&e.db.home)?))).await
+}
+
 // ---- favorites and albums ----
 
 #[tauri::command]
@@ -363,7 +384,10 @@ pub fn picture(app: &Opened, path: &str) -> Option<Vec<u8>> {
     let file = if what == "face" {
         engine.face_path(which.parse().ok()?)
     } else {
-        engine.thumb_path(what.parse().ok()?, which.parse().ok().filter(|px| [480, 2048, 4096].contains(px))?)
+        let id = what.parse().ok()?;
+        let px: u32 = which.parse().ok().filter(|px| [480, 2048, 4096].contains(px))?;
+        // Photos on a phone have numbers below zero.
+        if id < 0 { engine.phone_picture(id, px) } else { engine.thumb_path(id, px) }
     }
     .ok()??;
     std::fs::read(file).ok()
@@ -398,11 +422,12 @@ pub fn setup<R: Runtime>(builder: Builder<R>, opened: Opened) -> Builder<R> {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, review, trash, log, trips, original,
-            decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, move_marked, restore, empty_trash, stop_job,
+            pulse, state, grid, looks_like, facets, item, groups, folders, folder_detail, points, extent, staging, log, trips, original,
+            decide, undo, keeper, mark_extras, mark_similar, keep_all, mark_folder, restore, delete_staged, stop_job,
             reveal, copy_out, volumes, tree, drives_add, drives_remove, drives_order, drives_rename, set_rule, scan, pause,
-            index_pause, use_meaning, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,
-            use_people, people_list, people_name, people_name_face, people_not, people_hide
+            index_pause, use_meaning, settings, change_settings, clear_previews, reveal_home, fav, albums_create, albums_rename, albums_delete, albums_add, albums_remove,
+            use_people, people_list, people_name, people_name_face, people_not, people_hide,
+            phone::phone_open, phone::phone_grid, phone::phone_item, phone::phone_clip, phone::phone_copy, phone::phone_delete
         ])
 }
 

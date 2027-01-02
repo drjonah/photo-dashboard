@@ -3,7 +3,7 @@ import { api, facePic, type Model, type Person } from "../api";
 import { bytes, count, num } from "../format";
 import { Page } from "../Page";
 import { act, go, pulse, state, useAsk, useStore } from "../store";
-import { Confirm, Editable, Empty, Icon, IconButton, Menu, MenuItem } from "../ui";
+import { Editable, Empty, IconButton } from "../ui";
 import { Photos } from "./Photos";
 
 const use = (on: boolean) => act(() => api.usePeople(on));
@@ -29,18 +29,7 @@ export function People() {
     <Page
       title={hidden ? <><IconButton icon="back" label="Back" onClick={() => setHidden(false)} />Hidden people</> : "People"}
       sub={left ?? (list.length > 0 && num(list.length))}
-      actions={
-        <Menu align="right" className="icon-btn" label={<Icon name="more" />} title="More">
-          {(close) => (
-            <>
-              {away > 0 && !hidden && <MenuItem note={num(away)} onClick={() => (setHidden(true), close())}>Hidden people</MenuItem>}
-              <div className="menu-confirm">
-                <Confirm className="menu-item danger" ask="This forgets every face and name." yes="Turn off" onYes={() => (close(), use(false))}>Turn off People</Confirm>
-              </div>
-            </>
-          )}
-        </Menu>
-      }
+      actions={away > 0 && !hidden && <button className="link" onClick={() => setHidden(true)}>{num(away)} hidden</button>}
     >
       {!list.length ? (
         <Empty icon="person" title={hidden ? "Nobody is hidden" : looking ? "Looking for people" : "Nobody found yet"}>

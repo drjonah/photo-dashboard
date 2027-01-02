@@ -18,6 +18,8 @@ export type Filter = {
   album?: number;
   event?: number;
   person?: number;
+  /** Leave screenshots out, unless something is searched for. */
+  hide_shots?: boolean;
   day?: string;
   box?: [number, number, number, number];
 };
@@ -36,7 +38,7 @@ export type Grid = {
   bytes: number;
 };
 
-export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256;
+export const VIDEO = 1, LIVE = 2, FAV = 4, SHOT = 8, PROTECTED = 16, MARKED = 32, KEPT = 64, COPIES = 128, ALIKE = 256, PHONE_ONLY = 512;
 
 export type Item = {
   id: number;
@@ -119,6 +121,7 @@ export type State = {
   drives: Drive[];
   piles: Record<Pile | "marked", Sum>;
   library: number;
+  hide_shots: boolean;
   trash: Sum;
   can_undo: boolean;
   albums: Album[];
@@ -129,10 +132,42 @@ export type State = {
   sample: boolean;
 };
 
+/** Kept with the library. What only matters to the window is a `Pref` instead. */
+export type Settings = { similar: "strict" | "normal" | "loose"; read_on_connect: boolean; library_shots: boolean; previews: number };
+export type Settled = { values: Settings; home: string; version: string; space: { small: number; large: number; index: number; models: number; free: number | null } };
+
 export type Job = { label: string; done: number; total: number; bytes: number; read: number };
 /** A model that has to be downloaded first, and how much of it is here. */
 export type Model = { on: boolean; ready: boolean; working: boolean; got: number; size: number; error: string | null };
+/** A phone on the cable. `left` is how many photos still have to be compared with the drives. */
+export type Phone = { name: string; locked: boolean; stage: "found" | "reading" | "ready" | "failed"; rev: number; count: number | null; left: number; why: string | null };
+export type PhonePlace = "only" | "alike" | "drive" | "checking";
+export type PhoneShow = "all" | PhonePlace;
+export type PhoneKind = "all" | "photo" | "video";
+/** KEPT here means that it is on a drive. */
+export type PhoneGrid = Grid & { sizes: number[]; sums: Record<PhonePlace, Sum>; can_delete: boolean; icloud: boolean };
+export type PhoneItem = {
+  id: number;
+  name: string;
+  folder: string;
+  taken: string | null;
+  width: number;
+  height: number;
+  duration: number;
+  size: number;
+  video: boolean;
+  live: boolean;
+  edited: boolean;
+  place: PhonePlace;
+  parts: { name: string; size: number }[];
+  copies: { drive: string; rel: string; connected: boolean }[];
+  /** Photos in the library with the same name and moment. */
+  alike: number[];
+};
+export type PhoneResult = { copied?: number; deleted?: number; bytes: number; held: Held[]; held_count: number; ended: string | null; stopped: boolean };
+
 export type Pulse = {
+  phone: Phone | null;
   rev: number;
   scan: { drive: number; stopping: boolean; status: { phase: string; done: number; total: number; errors: number } | null } | null;
   queue: number[];
@@ -148,10 +183,10 @@ export type Trip = { id: number; kind: "trip" | "event"; name: string; start: st
 export type FolderMatch = { source: number; dir: string; total: number; clear: number; bytes: number; keeper_source: number; keeper_dir: string; keeper_folders: number };
 export type FolderPair = { item: Member; keeper: Member | null; why: "copy" | "only" | "protected" | "kept" };
 export type Point = { lat: number; lon: number; n: number; id: number; city: string | null; box: [number, number, number, number] };
-export type Review = Record<"copy" | "last" | "last_shot" | "waiting", Sum & { ids: number[] }> & { need: number[] };
-export type Trash = Record<"all" | "copies" | "last" | "waiting", Sum> & { last_ids: number[] };
+/** What is staged: has another copy, exists nowhere else, or waits for a drive. */
+export type Staged = Record<"copies" | "last" | "waiting", Sum & { shots: number; ids: number[] }> & { need: number[]; left: number[] };
 export type Held = { id: number; path: string; why: string };
-export type Result = { moved?: number; restored?: number; deleted?: number; bytes?: number; held: Held[]; held_count: number; stopped: boolean };
+export type Result = { restored?: number; deleted?: number; bytes?: number; held: Held[]; held_count: number; stopped: boolean };
 export type LogRow = { id: number; at: string; action: string; drive: string; path: string; size: number; detail: string };
 export type Folder = { name: string; dir: string; rule: "skip" | "protect" | null; from_above: "skip" | "protect" | null; items: number };
 export type Volume = { name: string; path: string; total: number; used: number; added: boolean };
@@ -173,8 +208,7 @@ export const api = {
     call<FolderMatch & { pairs: FolderPair[] }>("folder_detail", { source, dir, limit }),
   points: (filter: Filter, cell: number) => call<Point[]>("points", { filter, cell }),
   extent: (filter: Filter) => call<{ total: number; n: number; west: number; south: number; east: number; north: number }>("extent", { filter }),
-  review: () => call<Review>("review"),
-  trash: () => call<Trash>("trash"),
+  staging: () => call<Staged>("staging"),
   log: () => call<LogRow[]>("log"),
   trips: () => call<Trip[]>("trips"),
   original: (id: number) => call<{ path: string; kind: string }>("original", { id }),
@@ -186,9 +220,8 @@ export const api = {
   markSimilar: (key: string) => call<number>("mark_similar", { key }),
   keepAll: (key: string) => call<number>("keep_all", { key }),
   markFolder: (source: number, dir: string) => call<number>("mark_folder", { source, dir }),
-  move: (expected: number, allowLast: boolean, allowShots: boolean) => call<Result>("move_marked", { expected, allowLast, allowShots }),
   restore: (ids: number[] | null) => call<Result>("restore", { ids }),
-  empty: (copies: number, last: number | null) => call<Result>("empty_trash", { copies, last }),
+  deleteStaged: (copies: number, last: number | null) => call<Result>("delete_staged", { copies, last }),
   stopJob: () => call<void>("stop_job"),
   reveal: (id: number) => call<void>("reveal", { id }),
   copyOut: (ids: number[]) => call<{ copied: number; folder: string } | null>("copy_out", { ids }),
@@ -203,6 +236,10 @@ export const api = {
   pause: (id: number) => call<void>("pause", { id }),
   pauseIndex: (on: boolean) => call<void>("index_pause", { on }),
   useMeaning: (on: boolean) => call<void>("use_meaning", { on }),
+  settings: () => call<Settled>("settings"),
+  changeSettings: (change: Partial<Settings>) => call<void>("change_settings", { change }),
+  clearPreviews: () => call<void>("clear_previews"),
+  revealHome: () => call<void>("reveal_home"),
   fav: (ids: number[], on: boolean) => call<void>("fav", { ids, on }),
   createAlbum: (name: string, ids: number[]) => call<{ id: number; name: string }>("albums_create", { name, ids }),
   renameAlbum: (id: number, name: string) => call<void>("albums_rename", { id, name }),
@@ -216,6 +253,13 @@ export const api = {
   nameFace: (face: number, name: string) => call<number>("people_name_face", { face, name }),
   notPerson: (id: number, ids: number[]) => call<void>("people_not", { id, ids }),
   hidePerson: (id: number, on: boolean) => call<void>("people_hide", { id, on }),
+  phoneOpen: () => call<void>("phone_open"),
+  phoneGrid: (show: PhoneShow, kind: PhoneKind, sort: Sort) => call<PhoneGrid>("phone_grid", { show, kind, sort }),
+  phoneItem: (id: number) => call<PhoneItem>("phone_item", { id }),
+  phoneClip: (id: number) => call<string>("phone_clip", { id }),
+  /** To a drive, or without one to a folder the person picks. */
+  phoneCopy: (ids: number[], source: number | null) => call<PhoneResult | null>("phone_copy", { ids, source }),
+  phoneDelete: (ids: number[]) => call<PhoneResult>("phone_delete", { ids, expected: ids.length }),
 };
 
 /** A picture of a photo or video: 480 for grids, 2048 to look at, 4096 when zoomed in. */

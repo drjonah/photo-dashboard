@@ -13,6 +13,7 @@ use crate::db::now;
 use crate::decode::{write_jpeg, RgbImage};
 use crate::engine::Engine;
 use crate::error::Result;
+use lumen_phone::folder::FolderPhone;
 use crate::media::ffmpeg_bin;
 
 type Rgb = [f32; 3];
@@ -615,6 +616,55 @@ fn portraits(to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A pretend iPhone: a trip that is on the drives already, a few photos that were converted on the
+/// way to them, and new ones that are nowhere else.
+pub fn phone(dir: &Path) -> Result<FolderPhone> {
+    let root = dir.join("phone");
+    let phone = FolderPhone::new(&root);
+    if root.join("ready").exists() {
+        return Ok(phone);
+    }
+    let _ = fs::remove_dir_all(&root);
+    let drives = dir.join("drives");
+    let now = chrono::Local::now().naive_local();
+    let all = shots(&drives.join("Main library"), &drives.join("Travel SSD"), now.date());
+    let (old, new) = (root.join("100APPLE"), root.join("101APPLE"));
+    fs::create_dir_all(&old)?;
+    fs::create_dir_all(&new)?;
+    for s in all.iter().filter(|s| s.path.to_string_lossy().contains("Iceland")) {
+        for path in [s.path.clone(), s.path.with_extension("MOV")].iter().filter(|p| p.is_file()) {
+            copy(path, &old.join(path.file_name().unwrap_or_default()))?;
+        }
+    }
+    for s in all.iter().filter(|s| s.path.to_string_lossy().contains("Sydney")).take(8) {
+        let to = old.join(s.path.file_name().unwrap_or_default());
+        write_jpeg(&to, &paint(&s.art), 96)?;
+        add_exif(&to, s.camera, s.when, s.at)?;
+    }
+    let scenes = [(Scene::Lake, 1), (Scene::City, 4), (Scene::Forest, 2), (Scene::Sea, 3), (Scene::Mountains, 5)];
+    (0..34i32).into_par_iter().try_for_each(|i| -> Result<()> {
+        let (scene, light) = scenes[i as usize % scenes.len()];
+        let (w, h) = if i % 3 == 0 { (1512, 2016) } else { (2016, 1512) };
+        let s = Shot {
+            path: new.join(format!("IMG_{}.JPG", 7301 + i)),
+            art: Art { scene, light, seed: 31_000 + i as u32 * 7, shift: 0.0, w, h },
+            camera: "iPhone 15 Pro",
+            when: now - Duration::minutes(90 + i64::from(i) * 430),
+            at: Some(HOME),
+            quality: 90,
+        };
+        write_jpeg(&s.path, &paint(&s.art), s.quality)?;
+        add_exif(&s.path, s.camera, s.when, s.at)?;
+        match i % 12 {
+            1 => film(&s.path, &s.path.with_extension("MOV"), 2, &s),
+            7 => film(&s.path, &new.join(format!("IMG_{}.MOV", 7401 + i)), 11, &s),
+            _ => Ok(()),
+        }
+    })?;
+    fs::write(root.join("ready"), crate::db::now())?;
+    Ok(phone)
+}
+
 /// A sample library kept entirely inside `dir`.
 pub fn open_sample(dir: &Path) -> Result<Engine> {
     let drives = build(&dir.join("drives"))?;
@@ -625,5 +675,12 @@ pub fn open_sample(dir: &Path) -> Result<Engine> {
             engine.scan(id)?;
         }
     }
+    // Drawn while the library is already open, and then it is "plugged in".
+    let (later, dir) = (engine.clone(), dir.to_path_buf());
+    std::thread::spawn(move || {
+        if let Ok(phone) = phone(&dir) {
+            later.pretend_phone(phone);
+        }
+    });
     Ok(engine)
 }

@@ -1,18 +1,40 @@
 //! 64-bit pHash plus mean RGB. Same algorithm as the Python app so similar
-//! groups match: Hamming <= 10 and mean RGB difference <= 48.
+//! groups match, unless the person asks for closer or looser ones: Hamming <= 10 and mean RGB
+//! difference <= 48.
 
 use std::path::Path;
 use std::sync::OnceLock;
 
 const N: usize = 32;
 const K: usize = 8;
-pub const SIMILAR: u32 = 10;
-/// Photos from other moments have to match this closely. Otherwise every dark sky with a bright
-/// spot is the same photo.
-const APART: u32 = 4;
 /// Seconds within which photos count as one moment.
 const MOMENT: i64 = 3600;
 const COLOR: i32 = 48;
+
+/// How close two pictures have to be to count as alike.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Alike {
+    Strict,
+    #[default]
+    Normal,
+    Loose,
+}
+
+impl Alike {
+    /// The most bits that may differ. Photos from other moments have to match more closely.
+    /// Otherwise every dark sky with a bright spot is the same photo.
+    fn bits(self, apart: bool) -> u32 {
+        match (self, apart) {
+            (Alike::Strict, false) => 6,
+            (Alike::Normal, false) => 10,
+            (Alike::Loose, false) => 14,
+            (Alike::Strict, true) => 2,
+            (Alike::Normal, true) => 4,
+            (Alike::Loose, true) => 6,
+        }
+    }
+}
 
 fn cos_table() -> &'static [[f64; N]; N] {
     static T: OnceLock<[[f64; N]; N]> = OnceLock::new();
@@ -141,9 +163,9 @@ impl Print {
         self.rgb.map_or(0, |c| c.iter().sum())
     }
 
-    pub fn alike(&self, o: &Print) -> bool {
+    pub fn alike(&self, o: &Print, how: Alike) -> bool {
         let apart = matches!((self.at, o.at), (Some(a), Some(b)) if (a - b).abs() > MOMENT);
-        if (self.bits ^ o.bits).count_ones() > if apart { APART } else { SIMILAR } {
+        if (self.bits ^ o.bits).count_ones() > how.bits(apart) {
             return false;
         }
         match (self.rgb, o.rgb) {
@@ -157,7 +179,7 @@ impl Print {
 ///
 /// Everything in a group looks like its first picture. Joining any chain of lookalikes would
 /// let a large library run together into one huge group of unrelated photos.
-pub fn groups(mut prints: Vec<Print>) -> Vec<Vec<i64>> {
+pub fn groups(mut prints: Vec<Print>, how: Alike) -> Vec<Vec<i64>> {
     use rayon::prelude::*;
     // Two alike pictures differ by at most COLOR in total brightness, so after sorting by
     // brightness only a narrow window has to be compared.
@@ -170,7 +192,7 @@ pub fn groups(mut prints: Vec<Print>) -> Vec<Vec<i64>> {
             let prints = &prints;
             (i + 1..prints.len())
                 .take_while(move |&j| !known || prints[j].light() - a.light() <= COLOR)
-                .filter(move |&j| a.alike(&prints[j]))
+                .filter(move |&j| a.alike(&prints[j], how))
                 .map(move |j| (i as u32, j as u32))
         })
         .collect();
@@ -215,10 +237,10 @@ mod tests {
     fn a_chain_of_lookalikes_is_not_one_group() {
         // Each is 8 bits from the next, so the ends are far apart.
         let chain: Vec<Print> = (0..6).map(|i| print(i, (1u64 << (i * 8)) - 1, "808080")).collect();
-        let got = groups(chain.clone());
+        let got = groups(chain.clone(), Alike::Normal);
         assert!(got.iter().all(|g| g.len() <= 3), "{got:?}");
         for g in &got {
-            let centre = g.iter().any(|a| g.iter().all(|b| a == b || chain[*a as usize].alike(&chain[*b as usize])));
+            let centre = g.iter().any(|a| g.iter().all(|b| a == b || chain[*a as usize].alike(&chain[*b as usize], Alike::Normal)));
             assert!(centre);
         }
     }
@@ -227,15 +249,15 @@ mod tests {
     fn other_moments_have_to_match_closely() {
         let at = |id: i64, bits: u64, when: &str| Print::parse(id, &format!("{bits:016x}101020"), Some(when)).unwrap();
         let first = at(1, 0, "2024-04-05T20:00:00");
-        assert!(first.alike(&at(2, 0xff, "2024-04-05T20:00:09")));
-        assert!(!first.alike(&at(3, 0xff, "2022-04-24T03:16:00")));
-        assert!(first.alike(&at(4, 0x7, "2022-04-24T03:16:00")), "a smaller export with a new date is still the same photo");
+        assert!(first.alike(&at(2, 0xff, "2024-04-05T20:00:09"), Alike::Normal));
+        assert!(!first.alike(&at(3, 0xff, "2022-04-24T03:16:00"), Alike::Normal));
+        assert!(first.alike(&at(4, 0x7, "2022-04-24T03:16:00"), Alike::Normal), "a smaller export with a new date is still the same photo");
     }
 
     #[test]
     fn same_shape_in_another_colour_is_not_alike() {
-        assert!(groups(vec![print(1, 5, "ff0000"), print(2, 5, "0000ff")]).is_empty());
-        assert_eq!(groups(vec![print(1, 5, "ff0000"), print(2, 4, "f80402")]), vec![vec![1, 2]]);
+        assert!(groups(vec![print(1, 5, "ff0000"), print(2, 5, "0000ff")], Alike::Normal).is_empty());
+        assert_eq!(groups(vec![print(1, 5, "ff0000"), print(2, 4, "f80402")], Alike::Normal), vec![vec![1, 2]]);
     }
 
     #[test]
@@ -252,7 +274,7 @@ mod tests {
             .collect();
         all.push(Print { id: 90_000, ..all[123] });
         let t = std::time::Instant::now();
-        assert!(groups(all).contains(&vec![123, 90_000]));
+        assert!(groups(all, Alike::Loose).contains(&vec![123, 90_000]));
         assert!(t.elapsed().as_secs() < 20, "took {:?}", t.elapsed());
     }
 }
