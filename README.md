@@ -11,6 +11,7 @@
 - **Duplicates:** finds exact copies, on one drive or across several
 - **Similar photos:** groups near-identical shots and picks the best one to keep
 - **Screenshots:** collects them in one place
+- **Month by month:** goes through the rest, with a count of what is left
 - **Search:** by place, date, camera, or what is in the picture
 - **People:** groups photos by face (optional, 39 MB download)
 - **Map and trips:** shows where photos were taken

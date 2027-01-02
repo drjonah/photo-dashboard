@@ -198,6 +198,9 @@ export function PhotoGrid({ grid, page, size, byDay, selected, onSelect, next, p
       case "k":
         if (ids.length) decide(ids, "keep").then(() => onSelect(new Set()));
         return true;
+      case "l":
+        if (ids.length) decide(ids, "later").then(() => onSelect(new Set()));
+        return true;
       case "f":
         if (ids.length) favorite(ids, !ids.every((id) => grid.flags[grid.ids.indexOf(id)] & FAV));
         return true;

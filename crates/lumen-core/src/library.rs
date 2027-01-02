@@ -17,6 +17,10 @@ pub const ITEM: &str = "state='ok' AND parent IS NULL AND kind!='sidecar'";
 /// One of each photo: what the library shows, so that backups don't fill it with repeats.
 pub const ONE: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND is_extra=0";
 pub const OPEN: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND protected=0 AND decision IS NULL";
+/// Put aside to decide later, so it is in no other pile.
+const LATER: &str = "state='ok' AND parent IS NULL AND kind!='sidecar' AND protected=0 AND decision='later'";
+/// The month a photo was taken in, only the year when no more is known, or nothing when its date isn't known.
+const MONTH: &str = "CASE WHEN dated='folder-year' THEN substr(taken,1,4) WHEN taken GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]*' THEN substr(taken,1,7) ELSE '' END";
 const LIVE_MAX: f64 = 6.0;
 
 fn edit_re() -> &'static Regex {
@@ -36,7 +40,7 @@ pub fn pile_pred(pile: &str) -> Option<String> {
         "dup" => "is_extra=1".into(),
         "sim" => format!("is_extra=0 AND {alike}"),
         "shot" => "is_extra=0 AND shot=1".into(),
-        "rest" => format!("is_extra=0 AND shot=0 AND NOT ({alike})"),
+        "rest" | "rest_all" => format!("is_extra=0 AND shot=0 AND NOT ({alike})"),
         // What is suggested is a part of "rest", not a pile beside it.
         "ideas" => format!("is_extra=0 AND shot=0 AND {} AND NOT ({alike})", crate::recommend::ideas_sql()),
         _ => return None,
@@ -412,7 +416,7 @@ pub fn regroup_similar(db: &Db) -> Result<()> {
 }
 
 pub fn decide(db: &Db, ids: &[i64], decision: Option<&str>, all_copies: bool) -> Result<i64> {
-    if !matches!(decision, None | Some("keep") | Some("delete")) {
+    if !matches!(decision, None | Some("keep") | Some("delete") | Some("later")) {
         return Err(Error::msg("decision"));
     }
     let n = db.tx(|c| {
@@ -646,6 +650,9 @@ pub fn counts(db: &Db) -> Result<Value> {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         out.insert("marked".into(), json!({"count": n, "bytes": b}));
+        let (n, b): (i64, i64) =
+            c.query_row(&format!("SELECT COUNT(*), COALESCE(SUM(item_size),0) FROM files WHERE {LATER}"), [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        out.insert("later".into(), json!({"count": n, "bytes": b}));
         Ok(Value::Object(out))
     })
 }
@@ -657,6 +664,11 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
     } else if pile == "library" {
         // Asked about certain drives, show all that is on them.
         if f.get("sources").is_some_and(|v| v.is_array()) { ITEM } else { ONE }.to_string()
+    } else if pile == "later" {
+        LATER.to_string()
+    } else if pile == "rest_all" {
+        // With what was decided already.
+        format!("{ITEM} AND protected=0")
     } else {
         OPEN.to_string()
     }];
@@ -686,6 +698,10 @@ pub fn pile_sql(pile: &str, f: &Value) -> (String, Vec<rusqlite::types::Value>) 
     if let Some(to) = f.get("to").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
         where_.push(format!("{}<=?", dates::LAST_DAY));
         args.push(V::Text(to.into()));
+    }
+    if let Some(month) = f.get("month").and_then(|v| v.as_str()) {
+        where_.push(format!("{MONTH}=?"));
+        args.push(V::Text(month.into()));
     }
     match f.get("kind").and_then(|v| v.as_str()) {
         Some(kind @ ("photo" | "video")) => {
@@ -841,6 +857,25 @@ fn lay_out(db: &Db, w: &str, args: Vec<rusqlite::types::Value>, order: &str) -> 
             })
             .collect();
         Ok(json!({"ids": ids, "src": src, "ratio": ratio, "flags": flags, "color": color, "secs": secs, "days": days, "bytes": bytes}))
+    })
+}
+
+/// "Everything else" by month, newest first, and how much of each is still to go through.
+pub fn months(db: &Db, f: &Value) -> Result<Value> {
+    let (w, args) = pile_sql("rest_all", f);
+    db.read(|c| {
+        // SQLite takes the id from the row with the highest MAX, so the cover is a favorite if there
+        // is one, and nothing that is staged.
+        let mut stmt = c.prepare(&format!(
+            "SELECT {MONTH} m, COUNT(*), SUM(decision IS NULL), SUM(CASE WHEN decision IS NULL THEN item_size ELSE 0 END),
+                    COALESCE(SUM(decision='later'),0), id, MAX((decision IS NOT 'delete')*4 + (fav!=0)*2 + (kind='photo'))
+             FROM files WHERE {w} GROUP BY m ORDER BY m DESC"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+            Ok(json!({"month": r.get::<_, String>(0)?, "total": r.get::<_, i64>(1)?, "left": r.get::<_, i64>(2)?,
+                "bytes": r.get::<_, i64>(3)?, "later": r.get::<_, i64>(4)?, "cover": r.get::<_, i64>(5)?}))
+        })?;
+        Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
     })
 }
 

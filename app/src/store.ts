@@ -185,7 +185,7 @@ export const lastSeen = store<number | null>(null);
 
 // ---- deciding ----
 
-const words = { delete: "staged", keep: "kept" };
+const words = { delete: "staged", keep: "kept", later: "put aside for later" };
 export const decide = (ids: number[], to: Decision) =>
   act(
     () => api.decide(ids, to),
