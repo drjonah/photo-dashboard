@@ -1,9 +1,10 @@
-use lumen_phone::copy::{check_space, copy_item};
+use lumen_phone::copy::{check_space, copy_item, prove_item};
 use lumen_phone::folder::FolderPhone;
 use lumen_phone::hash::quick_file;
 use lumen_phone::items::{group, Item};
 use lumen_phone::jobs::{copy_all, match_all};
 use lumen_phone::matching::{DriveFile, DriveIndex, Match};
+use lumen_phone::receipts::Receipts;
 use lumen_phone::remove::remove_copied;
 use lumen_phone::{Error, Phone, PhoneFile, PhoneInfo, Result};
 use std::fs;
@@ -281,4 +282,42 @@ fn live_photo_is_on_a_drive_only_with_its_clip() {
     };
     assert_eq!(find(vec![row(1, "IMG_0001.HEIC")]), [Match::PhoneOnly]);
     assert_eq!(find(vec![row(1, "IMG_0001.HEIC"), row(2, "IMG_0001.MOV")]), [Match::OnDrive(vec![1, 2])]);
+}
+
+#[test]
+fn photos_already_on_a_drive_can_be_cleared_without_a_second_copy() {
+    let (_d, p) = phone(LIVE);
+    let drive = tempdir().unwrap();
+    let scratch = tempdir().unwrap();
+    let all = items(&p);
+    fs::write(drive.path().join("old.heic"), b"still").unwrap();
+    fs::write(drive.path().join("old.mov"), b"clop").unwrap();
+    let find = |f: &PhoneFile| vec![drive.path().join(if f.name.ends_with("MOV") { "old.mov" } else { "old.heic" })];
+
+    // The clip has the right size but not the same contents.
+    assert!(prove_item(&p, &all[0], scratch.path(), find).unwrap().is_none());
+    fs::write(drive.path().join("old.mov"), b"clip").unwrap();
+    let receipts = prove_item(&p, &all[0], scratch.path(), find).unwrap().unwrap();
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(drive.path()).unwrap().count(), 2);
+    assert_eq!(remove_copied(&p, &all, &receipts).unwrap().deleted.len(), 2);
+}
+
+#[test]
+fn receipts_survive_a_restart_and_a_torn_line() {
+    let (_d, p) = phone(LIVE);
+    let dest = tempdir().unwrap();
+    let all = items(&p);
+    let made = copy_item(&p, &all[0], dest.path()).unwrap();
+    let file = dest.path().join("receipts.jsonl");
+    Receipts::open(&file).unwrap().add(&made[..1]).unwrap();
+    let mut torn = fs::read(&file).unwrap();
+    torn.extend(b"{\"phone\":\"sam");
+    fs::write(&file, torn).unwrap();
+    Receipts::open(&file).unwrap().add(&made[1..]).unwrap();
+
+    let ids = all[0].files.iter().map(|f| f.id.as_str());
+    let kept = Receipts::open(&file).unwrap();
+    assert_eq!(kept.get("sample", ids.clone()), made);
+    assert!(kept.get("another phone", ids).is_empty());
 }

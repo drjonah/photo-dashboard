@@ -12,6 +12,7 @@ pub mod jobs;
 #[cfg(target_os = "macos")]
 pub mod mac;
 pub mod matching;
+pub mod receipts;
 pub mod remove;
 
 use serde::{Deserialize, Serialize};

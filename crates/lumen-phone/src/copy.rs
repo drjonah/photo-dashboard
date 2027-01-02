@@ -41,11 +41,7 @@ pub fn copy_item(phone: &dyn Phone, item: &Item, dest: &Path) -> Result<Vec<Rece
     let work = WorkDir::new(dest)?;
     let mut staged = Vec::new();
     for (i, f) in item.files.iter().enumerate() {
-        let dir = work.0.join(i.to_string());
-        fs::create_dir(&dir)?;
-        let tmp = dir.join(safe(&f.name)?);
-        phone.download(&f.id, &dir, &f.name)?;
-        let sha = check(phone, f, &tmp)?;
+        let (tmp, sha) = fetch(phone, f, &work.0.join(i.to_string()))?;
         if let Some(at) = f.taken.filter(|t| *t > 0.0) {
             let when = SystemTime::UNIX_EPOCH + Duration::from_secs_f64(at);
             File::options().write(true).open(&tmp)?.set_modified(when)?;
@@ -77,6 +73,49 @@ pub fn copy_item(phone: &dyn Phone, item: &Item, dest: &Path) -> Result<Vec<Rece
         return Ok(receipts);
     }
     Err(Error::Refused(format!("Too many files named {} in that folder.", item.files[0].name)))
+}
+
+/// Proves that copies already on a drive match the phone, without adding new
+/// ones. Each part is downloaded to `scratch`, compared in full, and discarded.
+/// `candidates` gives the drive files that `matching` found for a phone file.
+/// `None` means a part has no identical copy, so the photo needs `copy_item`.
+pub fn prove_item(
+    phone: &dyn Phone,
+    item: &Item,
+    scratch: &Path,
+    candidates: impl Fn(&PhoneFile) -> Vec<PathBuf>,
+) -> Result<Option<Vec<Receipt>>> {
+    // Cheap test first: no download unless every part has a file of its size.
+    let mut plan = Vec::new();
+    for f in &item.files {
+        let same_size = |p: &PathBuf| fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == f.size);
+        let paths: Vec<PathBuf> = candidates(f).into_iter().filter(same_size).collect();
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        plan.push((f, paths));
+    }
+    check_space(std::slice::from_ref(item), scratch)?;
+    let phone_id = phone.info()?.id;
+    let mut receipts = Vec::new();
+    for (f, paths) in plan {
+        let work = WorkDir::new(scratch)?;
+        let (_, sha256) = fetch(phone, f, &work.0.join("0"))?;
+        let Some(path) = paths.into_iter().find(|p| full_file(p).is_ok_and(|h| h == sha256)) else {
+            return Ok(None);
+        };
+        receipts.push(Receipt { phone: phone_id.clone(), file: f.id.clone(), path, size: f.size, sha256, existed: true });
+    }
+    Ok(Some(receipts))
+}
+
+/// Downloads one file into a new folder `dir`. Returns its path and full hash.
+fn fetch(phone: &dyn Phone, f: &PhoneFile, dir: &Path) -> Result<(PathBuf, String)> {
+    let tmp = dir.join(safe(&f.name)?);
+    fs::create_dir(dir)?;
+    phone.download(&f.id, dir, &f.name)?;
+    let sha = check(phone, f, &tmp)?;
+    Ok((tmp, sha))
 }
 
 /// For each target: is the same file there already? `None` if another file holds a name.
