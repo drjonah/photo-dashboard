@@ -5,6 +5,7 @@ import { AlbumPage, Albums, OnThisDay, TripPage, Trips } from "./pages/Cards";
 import { Drives } from "./pages/Drives";
 import { Groups } from "./pages/Groups";
 import { Log } from "./pages/Log";
+import { MonthPage, Rest } from "./pages/Months";
 import { People, PersonPage } from "./pages/People";
 import { Phone } from "./pages/Phone";
 import { Photos } from "./pages/Photos";
@@ -64,7 +65,8 @@ function Current({ r }: { r: Route }) {
     case "sim": return <Groups key="sim" similar />;
     case "shot": return <Photos key="shot" page="shot" pile="shot" one title="Screenshots" empty={<Empty icon="screen" title="No screenshots left" />} />;
     case "ideas": return <Photos key="ideas" page="ideas" pile="ideas" one title="Suggested" empty={<Empty icon="idea" title="Nothing to suggest">Lumen suggests photos that look weak or only practical, and learns from what you delete.</Empty>} />;
-    case "rest": return <Photos key="rest" page="rest" pile="rest" one title="Everything else" empty={<Empty icon="rest" title="Nothing left to go through" />} />;
+    case "rest": return r.id === undefined ? <Rest key="rest" /> : <MonthPage key={r.id} id={r.id} />;
+    case "later": return <Photos key="later" page="later" pile="later" one title="Decide later" empty={<Empty icon="later" title="Nothing put aside">Press L on a photo you can't decide about yet.</Empty>} />;
     case "staging": return <Staging />;
     case "phone": return <Phone />;
     case "drives": return <Drives />;
@@ -108,6 +110,7 @@ function Sidebar({ at }: { at: Route }) {
         {link("shot", "screen", "Screenshots", s.piles.shot.count)}
         {link("ideas", "idea", "Suggested", s.piles.ideas.count)}
         {link("rest", "rest", "Everything else", s.piles.rest.count)}
+        {(s.piles.later.count > 0 || at.page === "later") && link("later", "later", "Decide later", s.piles.later.count)}
         {link("staging", "trash", "Staging", s.piles.marked.count + s.trash.count, true)}
         <h2 />
         {link("drives", "drive", "Drives")}
