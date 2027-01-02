@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { api, facePic, type Model, type Person } from "../api";
+import { api, facePic, type Guess, type Model, type Person } from "../api";
 import { bytes, count, num } from "../format";
 import { Page } from "../Page";
-import { act, go, pulse, state, useAsk, useStore } from "../store";
-import { Editable, Empty, IconButton } from "../ui";
+import { act, go, look, pulse, state, useAsk, usePref, useStore } from "../store";
+import { Confirm, Editable, Empty, Icon, IconButton } from "../ui";
 import { Photos } from "./Photos";
 
 const use = (on: boolean) => act(() => api.usePeople(on));
@@ -77,17 +77,77 @@ function Off({ m }: { m: Model }) {
 
 export function PersonPage({ id }: { id: number }) {
   const all = useAsk(api.people, ["people"]);
+  const [guessing, setGuessing] = useState(false);
   const p = all?.find((x) => x.id === id);
   const back = <IconButton icon="back" label="Back" onClick={() => go("people")} />;
   if (all && !p) return <Page title={<>{back}People</>}><Empty icon="person" title="This person isn't in the list any more"><button className="btn" onClick={() => go("people")}>See everyone</button></Empty></Page>;
+  if (guessing && p?.name) return <Guesses id={id} name={p.name} onBack={() => setGuessing(false)} />;
   return (
     <Photos
       page={`people/${id}`}
       base={{ person: id }}
       person={p}
       title={<>{back}{p && <Editable value={p.name ?? ""} hint="Add a name" label={p.name ? "Rename" : "Add a name"} known={all?.flatMap((x) => x.name ?? [])} onSave={(to) => name(p, to, (now) => now !== id && go(`people/${now}`))} />}</>}
-      actions={p?.maybe && <button className="btn" onClick={() => name(p, p.maybe!, (now) => go(`people/${now}`))}>Is this {p.maybe}?</button>}
+      actions={
+        p?.name ? <button className="btn" onClick={() => setGuessing(true)}>Find more</button>
+        : p?.maybe && <button className="btn" onClick={() => name(p, p.maybe!, (now) => go(`people/${now}`))}>Is this {p.maybe}?</button>
+      }
       empty={<Empty icon="person" title="No photos of this person" />}
     />
   );
 }
+
+/** Faces that weren't close enough to be put with someone, for the user to go through. */
+function Guesses({ id, name, onBack }: { id: number; name: string; onBack: () => void }) {
+  const all = useAsk(() => api.possible(id), ["possible", id]);
+  const [least, setLeast] = usePref("alike", 40);
+  // Answered ones go at once. The engine takes a moment to compare the rest again.
+  const [answered, setAnswered] = useState<number[]>([]);
+  const left = all?.filter((g) => !answered.includes(g.face));
+  const shown = left?.filter((g) => percent(g) >= least) ?? [];
+  const answer = (faces: number[], send: () => Promise<void>, text: string) => {
+    setAnswered((was) => [...was, ...faces]);
+    act(send, () => text).then((ok) => ok === undefined && setAnswered((was) => was.filter((f) => !faces.includes(f))));
+  };
+  return (
+    <Page
+      title={<><IconButton icon="back" label="Back" onClick={onBack} />Could be {name}</>}
+      sub={shown.length > 0 && num(shown.length)}
+      actions={shown.length > 1 && (
+        <Confirm ask={`None of these ${shown.length} are ${name}?`} yes="None" onYes={() => answer(shown.map((g) => g.face), () => api.notFaces(id, shown.map((g) => g.face)), `${num(shown.length)} are not ${name}`)}>
+          None of these
+        </Confirm>
+      )}
+      tools={
+        <label className="tools">
+          More guesses
+          <input className="size" type="range" min={25} max={50} value={least} aria-valuetext={`At least ${least}% alike`} onChange={(e) => setLeast(+e.target.value)} />
+          Only close ones
+          <small className="muted">At least {least}% alike</small>
+        </label>
+      }
+    >
+      {!left ? <div className="fill" /> : !shown.length ? (
+        <Empty icon="person" title={left.length ? "Nothing this close" : `No other faces look like ${name}`}>
+          {left.length > 0 && <p>{count(left.length, "face")} {left.length === 1 ? "is" : "are"} less alike. Move the slider to the left to see them.</p>}
+        </Empty>
+      ) : (
+        <div className="list">
+          <div className="people">
+            {shown.map((g, i) => (
+              <div className="person" key={g.face}>
+                <button onClick={() => look(shown.map((x) => x.photo), i)} aria-label="Open the photo"><img src={facePic(g.face)} alt="" loading="lazy" /></button>
+                <small>{percent(g)}% alike{g.count > 1 && `, ${count(g.count, "photo")}`}</small>
+                <span className="answer">
+                  <button className="btn" aria-label={`This is ${name}`} onClick={() => answer([g.face], () => api.isPerson(id, g.face), `Added to ${name}`)}><Icon name="check" size={14} />Yes</button>
+                  <button className="btn" aria-label={`This is not ${name}`} onClick={() => answer([g.face], () => api.notFaces(id, [g.face]), `Not ${name}`)}><Icon name="close" size={12} />No</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Page>
+  );
+}
+const percent = (g: Guess) => Math.floor(g.alike * 100);
